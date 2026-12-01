@@ -254,9 +254,9 @@ mod tests {
     #[test]
     fn ge_port_count_must_fit_capability_bitmap() {
         let config = PonConfig::parse(
-            "config oam 'line0_oam'\\n\\
-             \\toption line 'line0'\\n\\
-             \\toption ge_ports '65'\\n",
+            "config oam 'line0_oam'\n\
+             \toption line 'line0'\n\
+             \toption ge_ports '65'\n",
         )
         .unwrap();
         let oam = OamConfig::from_section(config.linked_section("oam", "line0").unwrap());
