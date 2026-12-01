@@ -58,14 +58,14 @@ return view.extend({
 
 		o = s.option(form.Value, 'service_vlan', _('Service VLAN'),
 			_('Carries DHCP, authentication, video on demand and, when no separate multicast VLAN is set, multicast traffic.'));
-		o.placeholder = '43';
+		o.placeholder = '45';
 		o.datatype = 'range(1,4094)';
 		o.rmempty = false;
 		o.depends('enabled', '1');
 
 		o = s.option(form.Value, 'multicast_vlan', _('Multicast VLAN'),
 			_('Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream.'));
-		o.placeholder = '40';
+		o.placeholder = '47';
 		o.datatype = 'range(1,4094)';
 		o.rmempty = true;
 		o.depends('enabled', '1');
@@ -77,6 +77,13 @@ return view.extend({
 
 			return true;
 		};
+
+		o = s.option(form.Value, 'pcp', _('802.1p PCP'),
+			_('Maps default Linux packet priority 0 to this VLAN PCP on IPTV service, multicast and separate IGMP VLANs.'));
+		o.default = '5';
+		o.datatype = 'range(0,7)';
+		o.rmempty = false;
+		o.depends('enabled', '1');
 
 		o = s.option(form.Value, 'igmp_vlan', _('IGMP upstream VLAN'),
 			_('Optional. Leave empty to use the multicast VLAN, or the service VLAN when no separate multicast VLAN is configured.'));
