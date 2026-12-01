@@ -521,10 +521,18 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
                 if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x0046) if object.is_none() => {
+                if valid_fast_leave_ability(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => {
+                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => NO_RESOURCE,
-            (EXTENDED_ACTION, 0x0001 | 0x0048) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ACTION, 0x0001) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ACTION, 0x0048) if object.is_none() => {
+                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
             _ => { self.unsupported_requests += 1; BAD_PARAMETERS }
         }
     }
@@ -587,6 +595,24 @@ fn valid_multicast_tag_operation(value: &[u8]) -> bool {
         }
         _ => false,
     }
+}
+
+fn valid_u32_enum(value: &[u8], allowed: &[u32]) -> bool {
+    if value.len() != 4 {
+        return false;
+    }
+    let raw = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
+    allowed.contains(&raw)
+}
+
+fn valid_fast_leave_ability(value: &[u8]) -> bool {
+    if value.len() < 8 || (value.len() - 4) % 4 != 0 {
+        return false;
+    }
+    value[4..].chunks_exact(4).all(|entry| {
+        let mode = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]);
+        matches!(mode, 0x00 | 0x01 | 0x02 | 0x03 | 0x10 | 0x11)
+    })
 }
 
 fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
@@ -1006,6 +1032,25 @@ mod tests {
         assert!(!valid_multicast_vlan_operation(&[0x03]));
         assert!(!valid_multicast_vlan_operation(&[0x01, 0x0f, 0xff]));
         assert!(!valid_multicast_vlan_operation(&[0x01, 0, 45, 0, 46, 0, 47, 0, 48, 0, 49]));
+    }
+
+    #[test]
+    fn fast_leave_attributes_and_action_validate_standard_enums() {
+        assert!(valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0]));
+        assert!(valid_fast_leave_ability(&[0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 3]));
+        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1]));
+        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 4]));
+
+        assert!(valid_u32_enum(&[0, 0, 0, 1], &[1, 2]));
+        assert!(valid_u32_enum(&[0, 0, 0, 2], &[1, 2]));
+        assert!(!valid_u32_enum(&[0, 0, 0, 3], &[1, 2]));
+        assert!(!valid_u32_enum(&[0, 2], &[1, 2]));
+
+        let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
     }
 
     #[test]
