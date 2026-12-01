@@ -8,6 +8,7 @@ description = "Userspace OMCI and OAM agent for Airoha PON devices"
 autobins = false
 
 [dependencies]
+airoha-ponctl = { path = "../../airoha-ponctl/src" }
 aes = "0.8.4"
 cmac = "0.7.2"
 
