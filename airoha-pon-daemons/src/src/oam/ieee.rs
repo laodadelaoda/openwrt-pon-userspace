@@ -80,8 +80,9 @@ fn local_information(revision: u16, source_mac: [u8; 6]) -> Vec<u8> {
     information.push(1);
     information.extend_from_slice(&revision.to_be_bytes());
     information.push(0);
-    // Passive mode advertises Link Event support.
-    information.push(0x08);
+    // Do not advertise optional Link Events until their TLVs and transmit path
+    // are implemented. The ONU still tolerates and counts received notifications.
+    information.push(0x00);
     information.extend_from_slice(&1500u16.to_be_bytes());
     information.extend_from_slice(&source_mac[..3]);
     information.extend_from_slice(&[0; 4]);
@@ -100,6 +101,6 @@ mod tests {
 
         let tlv = local_information(session.revision, [0x02, 0, 0, 0, 0, 1]);
         assert_eq!(&tlv[3..5], &[0, 0]);
-        assert_eq!(tlv[6], 0x08);
+        assert_eq!(tlv[6], 0x00);
     }
 }
