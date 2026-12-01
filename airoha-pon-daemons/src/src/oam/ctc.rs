@@ -715,18 +715,18 @@ mod tests {
     }
 
     #[test]
-    fn multiple_variables_remain_in_the_same_object_scope() {
+    fn consecutive_same_leaf_containers_are_one_segmented_variable_in_object_scope() {
         let mut session = CtcSession::new();
         let request = [
             OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1,
-            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
-            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0xaa,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0xbb,
             0,
         ];
-        let outcome = session.handle_set(&request).expect("two variables in one object");
-        assert_eq!(outcome.events.len(), 2);
-        assert!(outcome.events.iter().all(|event|
-            event.contains("object=0x37:0x0001:0x01000001")));
+        let outcome = session.handle_set(&request).expect("segmented variable in object scope");
+        assert_eq!(outcome.events.len(), 1);
+        assert!(outcome.events[0].contains("object=0x37:0x0001:0x01000001"));
+        assert!(outcome.events[0].contains("length=2 result=0x87 value=aabb"));
         assert_eq!(
             outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH).count(),
             1
