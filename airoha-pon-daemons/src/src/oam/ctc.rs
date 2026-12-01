@@ -1008,6 +1008,31 @@ mod tests {
     }
 
     #[test]
+    fn multicast_control_get_query_consumes_its_variable_container() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+        let get_control = [EXTENDED_ATTRIBUTE, 0, 0x44, 3, 0x03, 0x01, 0x00, 0];
+        let result = session.handle_get(&get_control, &config, [0; 6])
+            .expect("valid multicast-control GET query");
+        assert_eq!(result.events.len(), 1);
+        assert!(result.events[0].contains("leaf=0x0044 length=0 result=0x87"));
+
+        let invalid_action = [EXTENDED_ATTRIBUTE, 0, 0x44, 1, 0x02, 0];
+        let result = session.handle_get(&invalid_action, &config, [0; 6])
+            .expect("well-formed container with invalid GET action");
+        assert!(result.events[0].contains("result=0x86"));
+    }
+
+    #[test]
+    fn multicast_control_set_actions_are_validated_before_backend_check() {
+        let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x02]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x03, 0x01, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x01, 0x01, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x01, 0x06, 1]), BAD_PARAMETERS);
+    }
+
+    #[test]
     fn multicast_control_validates_action_type_count_and_entry_layout() {
         let mac_entry = [0, 1, 0, 47, 1, 0, 0x01, 0x00, 0x5e, 0, 0, 1];
         let mut add = vec![0x01, 0x01, 0x01];
