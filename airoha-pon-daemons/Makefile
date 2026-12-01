@@ -31,6 +31,9 @@ define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) ./src/Cargo.toml ./src/Cargo.lock ./src/LICENSE $(PKG_BUILD_DIR)/
 	$(CP) ./src/src $(PKG_BUILD_DIR)/
+	# Resolve the sibling path dependency used by the shared xPON netlink library.
+	mkdir -p $(PKG_BUILD_DIR)/../../airoha-ponctl
+	$(CP) $(CURDIR)/../airoha-ponctl/src $(PKG_BUILD_DIR)/../../airoha-ponctl/
 endef
 
 define Package/airoha-pond/install
