@@ -482,9 +482,20 @@ impl CtcSession {
                 if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
-            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0041 | 0x0042 | 0x0045)
-                if object_is_port(object) => NO_RESOURCE,
-            (EXTENDED_ATTRIBUTE, 0x0043 | 0x0044 | 0x0047) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017) if object_is_port(object) => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
+                if valid_multicast_vlan_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
+                if valid_multicast_tag_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0045) if object_is_port(object) => {
+                if value.len() == 1 { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
+                if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0044 | 0x0047) if object.is_none() => NO_RESOURCE,
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => NO_RESOURCE,
             (EXTENDED_ACTION, 0x0001 | 0x0048) if object.is_none() => NO_RESOURCE,
@@ -499,6 +510,57 @@ fn with_org_header(oui: [u8; 3], opcode: u8, data: Vec<u8>) -> Vec<u8> {
     payload.u8(opcode);
     payload.bytes(&data);
     payload.into_vec()
+}
+
+fn valid_vlan_id(value: &[u8]) -> bool {
+    if value.len() != 2 {
+        return false;
+    }
+    let vlan = u16::from_be_bytes([value[0], value[1]]);
+    (1..=4094).contains(&vlan)
+}
+
+fn valid_multicast_vlan_operation(value: &[u8]) -> bool {
+    let Some(action) = value.first().copied() else {
+        return false;
+    };
+    match action {
+        // Delete or add one or more VLAN IDs.
+        0x00 | 0x01 => {
+            if value.len() < 3 || (value.len() - 1) % 2 != 0 {
+                return false;
+            }
+            let count = (value.len() - 1) / 2;
+            count <= 4 && value[1..].chunks_exact(2).all(valid_vlan_id)
+        }
+        // Clear all multicast VLANs on this port.
+        0x02 => value.len() == 1,
+        // Listing is a GET operation, not a SET operation.
+        _ => false,
+    }
+}
+
+fn valid_multicast_tag_operation(value: &[u8]) -> bool {
+    let Some(tag_mode) = value.first().copied() else {
+        return false;
+    };
+    match tag_mode {
+        // Preserve the existing VLAN tag behavior or strip the tag.
+        0x00 | 0x01 => value.len() == 1,
+        // Explicit multicast VLAN to IPTV user VLAN mappings.
+        0x02 => {
+            if value.len() < 2 {
+                return false;
+            }
+            let count = value[1] as usize;
+            count <= 8
+                && value.len() == 2 + count * 4
+                && value[2..].chunks_exact(4).all(|entry| {
+                    valid_vlan_id(&entry[..2]) && valid_vlan_id(&entry[2..])
+                })
+        }
+        _ => false,
+    }
 }
 
 fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str> {
@@ -861,6 +923,32 @@ mod tests {
         assert_eq!(&response[4..8], &[AUTH_RESPONSE, 0, 0x25, AUTH_TYPE_LOID_PASSWORD]);
         assert_eq!(&response[8..32], &[0; 24]);
         assert_eq!(&response[32..44], &[0; 12]);
+    }
+
+    #[test]
+    fn multicast_vlan_operations_validate_action_and_vlan_list() {
+        assert!(valid_multicast_vlan_operation(&[0x00, 0, 45]));
+        assert!(valid_multicast_vlan_operation(&[0x01, 0, 47, 0, 48]));
+        assert!(valid_multicast_vlan_operation(&[0x02]));
+        assert!(!valid_multicast_vlan_operation(&[]));
+        assert!(!valid_multicast_vlan_operation(&[0x00]));
+        assert!(!valid_multicast_vlan_operation(&[0x01, 0, 0]));
+        assert!(!valid_multicast_vlan_operation(&[0x03]));
+        assert!(!valid_multicast_vlan_operation(&[0x01, 0x0f, 0xff]));
+        assert!(!valid_multicast_vlan_operation(&[0x01, 0, 45, 0, 46, 0, 47, 0, 48, 0, 49]));
+    }
+
+    #[test]
+    fn multicast_tag_operation_validates_fixed_and_mapping_formats() {
+        assert!(valid_multicast_tag_operation(&[0x00]));
+        assert!(valid_multicast_tag_operation(&[0x01]));
+        assert!(valid_multicast_tag_operation(&[0x02, 1, 0, 47, 0, 45]));
+        assert!(valid_multicast_tag_operation(&[0x02, 0]));
+        assert!(!valid_multicast_tag_operation(&[]));
+        assert!(!valid_multicast_tag_operation(&[0x00, 1]));
+        assert!(!valid_multicast_tag_operation(&[0x02, 1, 0, 47]));
+        assert!(!valid_multicast_tag_operation(&[0x02, 1, 0x0f, 0xff, 0, 45]));
+        assert!(!valid_multicast_tag_operation(&[0x02, 9]));
     }
 
     #[test]
