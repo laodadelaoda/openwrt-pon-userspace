@@ -117,9 +117,20 @@ impl CtcSession {
         if tlv[2..5] != config.ctc_oui {
             return Ok(None);
         }
+        if tlv[5] > 1 {
+            return Err("CTC information TLV has an invalid extension-support value");
+        }
 
         let has_version_list = length > 7;
         if has_version_list {
+            if tlv[5] != 1 || tlv[6] != 0 {
+                return Err("CTC version list has an invalid support or version field");
+            }
+            for entry in tlv[7..length].chunks_exact(4) {
+                if entry[..3] != config.ctc_oui {
+                    return Err("CTC version list contains an unexpected OUI");
+                }
+            }
             self.state = DiscoveryState::Offered;
             self.selected_version = None;
             let mut response = Writer::with_capacity(7 + config.ctc_versions.len() * 4);
@@ -610,6 +621,33 @@ fn is_attribute_or_action(branch: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctc_version_list_requires_matching_oui_and_valid_header_fields() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        let invalid_support = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
+            0x11, 0x11, 0x11, 2, 0,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+        assert!(session.handle_information_tlv(&invalid_support, &config).is_err());
+
+        let invalid_list_version = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
+            0x11, 0x11, 0x11, 1, 0x30,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+        assert!(session.handle_information_tlv(&invalid_list_version, &config).is_err());
+
+        let invalid_entry_oui = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
+            0x11, 0x11, 0x11, 1, 0,
+            0x22, 0x22, 0x22, 0x30,
+        ];
+        assert!(session.handle_information_tlv(&invalid_entry_oui, &config).is_err());
+    }
 
     #[test]
     fn ignores_foreign_oui_without_disturbing_ctc_discovery() {
