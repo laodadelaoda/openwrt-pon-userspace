@@ -126,6 +126,12 @@ impl CtcSession {
             return Err("CTC information TLV has an invalid length");
         }
 
+        // Organization-specific Information TLVs are scoped by their OUI.
+        // Ignore other vendors' extensions without disturbing CTC discovery.
+        if tlv[2..5] != config.ctc_oui {
+            return Ok(None);
+        }
+
         let has_version_list = length > 7;
         if has_version_list {
             self.state = DiscoveryState::Offered;
@@ -659,6 +665,40 @@ fn vlan_ids(configuration: &VlanConfiguration) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_foreign_oui_without_disturbing_ctc_discovery() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        let ctc_offer = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC,
+            11,
+            0x11, 0x11, 0x11,
+            1, 0,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+        assert!(session
+            .handle_information_tlv(&ctc_offer, &config)
+            .unwrap()
+            .is_some());
+        assert_eq!(session.snapshot().discovery_state, "version-offered");
+
+        let foreign_selection = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC,
+            7,
+            0x22, 0x22, 0x22,
+            1, 0x30,
+        ];
+        assert_eq!(
+            session
+                .handle_information_tlv(&foreign_selection, &config)
+                .unwrap(),
+            None
+        );
+        assert_eq!(session.snapshot().discovery_state, "version-offered");
+        assert_eq!(session.snapshot().selected_version, None);
+    }
 
     #[test]
     fn vlan_set_records_object_leaf_result_and_value() {
