@@ -625,7 +625,8 @@ fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
     value[3..].chunks_exact(entry_size).all(|entry| {
         match control_type {
             0x00 => entry[2..4] == [0, 0],
-            0x01 | 0x03 | 0x04 => valid_vlan_id(&entry[2..4]),
+            0x01 | 0x04 => valid_vlan_id(&entry[2..4]),
+            0x03 => valid_vlan_id(&entry[2..4]) && entry[4..6] == [0, 0],
             0x02 | 0x05 => true,
             _ => false,
         }
@@ -1038,7 +1039,7 @@ mod tests {
         let mut add = vec![0x01, 0x01, 0x01];
         add.extend_from_slice(&mac_entry);
         assert!(valid_multicast_control_container(&add, false));
-        assert!(!valid_multicast_control_container(&add, true) || add[0] == 0x03);
+        assert!(!valid_multicast_control_container(&add, true));
 
         assert!(valid_multicast_control_container(&[0x02], false));
         assert!(!valid_multicast_control_container(&[0x02, 0], false));
