@@ -444,7 +444,72 @@ fn status_value(kind: StatusKind, data: &[u8]) -> io::Result<crate::status::Valu
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpticalDiagnostics {
+    pub temperature: i16,
+    pub voltage: u16,
+    pub tx_bias: u16,
+    pub tx_power: u16,
+    pub rx_power: u16,
+}
+
+impl OpticalDiagnostics {
+    /// GB/T 37083-2018 B.1.10: the five SFF-8472 words in register order.
+    pub fn to_ctc_value(self) -> [u8; 10] {
+        let mut value = [0u8; 10];
+        value[0..2].copy_from_slice(&self.temperature.to_be_bytes());
+        value[2..4].copy_from_slice(&self.voltage.to_be_bytes());
+        value[4..6].copy_from_slice(&self.tx_bias.to_be_bytes());
+        value[6..8].copy_from_slice(&self.tx_power.to_be_bytes());
+        value[8..10].copy_from_slice(&self.rx_power.to_be_bytes());
+        value
+    }
+}
+
+fn frontend_integer(
+    fields: &std::collections::BTreeMap<String, crate::status::Value>,
+    name: &str,
+) -> Option<i64> {
+    match fields.get(name) {
+        Some(crate::status::Value::Integer(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn decode_optical_diagnostics(
+    snapshot: &crate::status::Snapshot,
+) -> Option<OpticalDiagnostics> {
+    let frontend = snapshot.get("frontend")?;
+    if frontend_integer(frontend, "error")? != 0 {
+        return None;
+    }
+    match frontend.get("calibration")? {
+        crate::status::Value::Text(state) if state == "ready" || state == "not-required" => {}
+        _ => return None,
+    }
+
+    Some(OpticalDiagnostics {
+        temperature: i16::try_from(frontend_integer(frontend, "temperature_8472")?).ok()?,
+        voltage: u16::try_from(frontend_integer(frontend, "voltage_8472")?).ok()?,
+        tx_bias: u16::try_from(frontend_integer(frontend, "tx_bias_8472")?).ok()?,
+        tx_power: u16::try_from(frontend_integer(frontend, "tx_power_8472")?).ok()?,
+        rx_power: u16::try_from(frontend_integer(frontend, "rx_power_8472")?).ok()?,
+    })
+}
+
+/// Read calibrated, current SFF-8472 telemetry from the xPON Generic Netlink status API.
+pub fn get_optical_diagnostics(ifindex: u32) -> io::Result<Option<OpticalDiagnostics>> {
+    let snapshot = get_status_raw(ifindex)?;
+    Ok(decode_optical_diagnostics(&snapshot))
+}
+
 pub fn get_status(ifindex: u32) -> io::Result<crate::status::Snapshot> {
+    let mut snapshot = get_status_raw(ifindex)?;
+    crate::status::convert_optics(&mut snapshot);
+    Ok(snapshot)
+}
+
+pub fn get_status_raw(ifindex: u32) -> io::Result<crate::status::Snapshot> {
     use crate::status::Snapshot;
 
     let socket = NetlinkSocket::open()?;
@@ -476,6 +541,52 @@ pub fn get_status(ifindex: u32) -> io::Result<crate::status::Snapshot> {
         snapshot.insert(group_name.to_owned(), values);
     }
 
-    crate::status::convert_optics(&mut snapshot);
     Ok(snapshot)
+}
+
+#[cfg(test)]
+mod optical_diagnostics_tests {
+    use super::*;
+    use crate::status::{Snapshot, Value};
+    use std::collections::BTreeMap;
+
+    fn valid_snapshot() -> Snapshot {
+        let mut frontend = BTreeMap::new();
+        frontend.insert("error".into(), Value::Integer(0));
+        frontend.insert("calibration".into(), Value::Text("ready".into()));
+        frontend.insert("temperature_8472".into(), Value::Integer(0x1e91));
+        frontend.insert("voltage_8472".into(), Value::Integer(0x80ab));
+        frontend.insert("tx_bias_8472".into(), Value::Integer(0x10ca));
+        frontend.insert("tx_power_8472".into(), Value::Integer(0x57fa));
+        frontend.insert("rx_power_8472".into(), Value::Integer(0x0076));
+        let mut snapshot = Snapshot::new();
+        snapshot.insert("frontend".into(), frontend);
+        snapshot
+    }
+
+    #[test]
+    fn optical_diagnostics_preserve_sff8472_register_order() {
+        let diagnostics = decode_optical_diagnostics(&valid_snapshot()).unwrap();
+        assert_eq!(diagnostics.temperature, 0x1e91);
+        assert_eq!(
+            diagnostics.to_ctc_value(),
+            [0x1e, 0x91, 0x80, 0xab, 0x10, 0xca, 0x57, 0xfa, 0x00, 0x76]
+        );
+    }
+
+    #[test]
+    fn optical_diagnostics_reject_unready_or_incomplete_data() {
+        let mut snapshot = valid_snapshot();
+        let frontend = snapshot.get_mut("frontend").unwrap();
+        frontend.insert("calibration".into(), Value::Text("missing".into()));
+        assert_eq!(decode_optical_diagnostics(&snapshot), None);
+
+        let mut snapshot = valid_snapshot();
+        snapshot.get_mut("frontend").unwrap().remove("rx_power_8472");
+        assert_eq!(decode_optical_diagnostics(&snapshot), None);
+
+        let mut snapshot = valid_snapshot();
+        snapshot.get_mut("frontend").unwrap().insert("voltage_8472".into(), Value::Integer(0x1_0000));
+        assert_eq!(decode_optical_diagnostics(&snapshot), None);
+    }
 }
