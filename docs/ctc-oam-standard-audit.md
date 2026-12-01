@@ -29,7 +29,7 @@ The following are grounded in the captured device events and the supplied standa
 | 0xc7/0x0045 | Table 10 identifies GroupNumMax | Port object; GET/SET. Appendix B encoding and supported capacity must be verified. |
 | 0xc7/0x0017 | Table 10 identifies PortLoopDetect | Port object; GET/SET. Must not be accepted without implementing the defined port loop-detection behavior. |
 | 0xc9/0x0048 | Table 10 lists the fast-leave administrative control action family | Action branch, not an ordinary attribute. Confirm the exact Appendix B action name/format before implementation. |
-| 0xc7/0x0005 | Table 10 marks OpticalTransceiverDiagnosis as required; Appendix B.1.10 defines a 10-byte value | Current NO_RESOURCE response needs review against actual DDMI availability and the standard response-code rules. Do not fabricate measurements. |
+| 0xc7/0x0005 | Table 10 marks OpticalTransceiverDiagnosis as required; Appendix B.1.10 defines a 10-byte value | GET now reads the driver's raw SFF-8472 telemetry through xPON Generic Netlink and encodes Temperature, Voltage, TX Bias, TX Power, RX Power as five big-endian words. Missing/error/unready diagnostics return 0x87. |
 | 0xc7/0x0046 | Table 10 identifies aFastLeaveAbility | ONU object; GET. Current BAD_PARAMETERS response needs review against the required capability response. |
 
 ## Implementation status on `ctc-oam-standard-audit`
@@ -43,7 +43,7 @@ The parser and dispatcher have been revised as follows:
 - GET 0xc7/0x0005 returns the ten raw SFF-8472 words only when the driver's xPON Generic Netlink frontend diagnostics report no error, a ready/not-required calibration state, and all five values within their 16-bit ranges. The byte order is Temperature, Voltage, TX Bias, TX Power, RX Power, each big-endian.
 - Other recognized attributes without a verified live source return 0x87. Static UCI defaults are not presented as live hardware state.
 - SET 0x07/0x013a validates the four-byte FEC enumeration (1–3), then returns 0x87 because the EPON driver has no callable FEC mode control. VLAN and multicast SETs likewise return 0x87 because there is no verified EPON VLAN/multicast programming API. No path returns 0x80 unless a real backend operation exists.
-- Unknown attributes and invalid object/enum/length values return the protocol's existing unsupported/bad-parameter response path (0x86).
+- Unknown leaves and invalid SET enum values return the existing bad-parameter response (0x86). Malformed container lengths and invalid object-instance TLVs are rejected before a response is built.
 
 ## Linux and driver interface audit
 
