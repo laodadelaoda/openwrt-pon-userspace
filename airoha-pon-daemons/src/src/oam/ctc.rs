@@ -18,9 +18,10 @@ const AUTH_FAILURE: u8 = 0x04;
 const AUTH_TYPE_LOID_PASSWORD: u8 = 0x01;
 const AUTH_TYPE_NAK: u8 = 0x02;
 
-const OBJECT_BRANCH_V1: u8 = 0x36;
-const OBJECT_BRANCH_V2: u8 = 0x37;
+const OBJECT_BRANCH: u8 = 0x37;
 const OBJECT_LEAF_PORT: u16 = 0x0001;
+const OBJECT_LEAF_LLID: u16 = 0x0003;
+const OBJECT_LEAF_PONIF: u16 = 0x0004;
 const STANDARD_ATTRIBUTE: u8 = 0x07;
 const STANDARD_ACTION: u8 = 0x09;
 const EXTENDED_ATTRIBUTE: u8 = 0xc7;
@@ -334,7 +335,7 @@ impl CtcSession {
                 }
                 break;
             }
-            if branch == OBJECT_BRANCH_V1 || branch == OBJECT_BRANCH_V2 {
+            if branch == OBJECT_BRANCH {
                 let parsed = parse_object(&data[offset..])?;
                 offset += parsed.encoded_len;
                 object = Some(parsed);
@@ -390,9 +391,12 @@ impl CtcSession {
         while offset < data.len() {
             let branch = data[offset];
             if branch == 0 {
+                if data[offset..].iter().any(|byte| *byte != 0) {
+                    return Err("CTC SET padding contains non-zero data");
+                }
                 break;
             }
-            if branch == OBJECT_BRANCH_V1 || branch == OBJECT_BRANCH_V2 {
+            if branch == OBJECT_BRANCH {
                 let parsed = parse_object(&data[offset..])?;
                 offset += parsed.encoded_len;
                 object = Some(parsed);
@@ -430,14 +434,19 @@ impl CtcSession {
         })
     }
 
-    fn get_value(&self, branch: u8, leaf: u16, object: Option<Object>, config: &OamConfig) -> Result<Vec<u8>, u8> {
+    fn get_value(
+        &self, branch: u8, leaf: u16, object: Option<Object>, config: &OamConfig,
+    ) -> Result<Vec<u8>, u8> {
         match (branch, leaf) {
             (EXTENDED_ATTRIBUTE, LEAF_ONU_SN) if object.is_none() =>
                 config.active_serial_number.map(|serial| serial.to_vec()).ok_or(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, LEAF_VLAN)
-                if object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT) => Err(NO_RESOURCE),
-            (STANDARD_ATTRIBUTE, 0x0139 | 0x013a)
-            | (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007 | 0x000c | 0x0017 | 0x0042 | 0x0043 | 0x0045 | 0x0046 | 0x00b1 | 0x00b2 | 0x00b3) => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => Err(NO_RESOURCE),
+            (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007 | 0x000c
+                | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
+                if object_is_port(object) || object_is_ponif(object) => Err(NO_RESOURCE),
             _ => Err(BAD_PARAMETERS),
         }
     }
@@ -451,10 +460,11 @@ impl CtcSession {
                 NO_RESOURCE
             }
             (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0042 | 0x0045)
-                if object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT) => NO_RESOURCE,
-            (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => NO_RESOURCE,
-            (EXTENDED_ACTION, 0x0001 | 0x0048) => NO_RESOURCE,
-            (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3) => NO_RESOURCE,
+                if object_is_port(object) => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x0043 | 0x0044 | 0x0047) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
+                if object_is_port(object) || object_is_ponif(object) => NO_RESOURCE,
+            (EXTENDED_ACTION, 0x0001 | 0x0048) if object.is_none() => NO_RESOURCE,
             _ => { self.unsupported_requests += 1; BAD_PARAMETERS }
         }
     }
@@ -477,37 +487,46 @@ fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str>
     Ok((&data[4..end], end))
 }
 
+fn valid_object_index(leaf: u16, index: u32) -> bool {
+    match leaf {
+        OBJECT_LEAF_PORT => (index >> 24) == 0x01
+            && matches!(index & 0xffff, 1..=255 | 0xffff),
+        OBJECT_LEAF_LLID => index <= 0x0000_ffff,
+        OBJECT_LEAF_PONIF => index <= 1,
+        _ => false,
+    }
+}
+
+fn object_is_port(object: Option<Object>) -> bool {
+    object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT
+        && valid_object_index(object.leaf, object.index))
+}
+
+fn object_is_ponif(object: Option<Object>) -> bool {
+    object.is_some_and(|object| object.leaf == OBJECT_LEAF_PONIF
+        && valid_object_index(object.leaf, object.index))
+}
+
 fn parse_object(data: &[u8]) -> Result<Object, &'static str> {
     let mut reader = Reader::new(data);
     let branch = reader.u8().ok_or("CTC object TLV is truncated")?;
     let leaf = reader.be16().ok_or("CTC object TLV is truncated")?;
-    match (branch, reader.u8()) {
-        (OBJECT_BRANCH_V1, Some(1)) => Ok(Object {
-            branch,
-            leaf,
-            index: reader.u8().ok_or("CTC object TLV is truncated")? as u32,
-            encoded_len: reader.offset(),
-        }),
-        (OBJECT_BRANCH_V2, Some(4)) => Ok(Object {
-            branch,
-            leaf,
-            index: reader.be32().ok_or("CTC object TLV is truncated")?,
-            encoded_len: reader.offset(),
-        }),
-        _ => Err("CTC object TLV has an invalid width or length"),
+    let width = reader.u8().ok_or("CTC object TLV is truncated")?;
+    if branch != OBJECT_BRANCH || width != 4 {
+        return Err("CTC object TLV must use branch 0x37 and a four-byte index");
     }
+    let index = reader.be32().ok_or("CTC object TLV is truncated")?;
+    if !valid_object_index(leaf, index) {
+        return Err("CTC object TLV has a reserved object type or invalid instance index");
+    }
+    Ok(Object { branch, leaf, index, encoded_len: reader.offset() })
 }
 
 fn encode_object(output: &mut Writer, object: Object) {
-    output.u8(object.branch);
+    output.u8(OBJECT_BRANCH);
     output.be16(object.leaf);
-    if object.branch == OBJECT_BRANCH_V1 {
-        output.u8(1);
-        output.u8(object.index as u8);
-    } else {
-        output.u8(4);
-        output.be32(object.index);
-    }
+    output.u8(4);
+    output.be32(object.index);
 }
 
 fn encode_data_tlv(output: &mut Writer, branch: u8, leaf: u16, value: &[u8]) {
@@ -616,7 +635,7 @@ mod tests {
     #[test]
     fn vlan_set_is_not_acknowledged_without_a_data_path_backend() {
         let mut session = CtcSession::new();
-        let request = [OBJECT_BRANCH_V1, 0, 1, 1, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
+        let request = [OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
         let outcome = session.handle_set(&request).expect("well-formed VLAN SET");
         assert_eq!(outcome.events.len(), 1);
         assert!(outcome.events[0].contains("result=0x87"));
@@ -628,7 +647,7 @@ mod tests {
     #[test]
     fn action_container_length_does_not_shift_following_variable() {
         let mut session = CtcSession::new();
-        let request = [EXTENDED_ACTION, 0, 1, 4, 0xde, 0xad, 0xbe, 0xef, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
+        let request = [EXTENDED_ACTION, 0, 1, 4, 0xde, 0xad, 0xbe, 0xef, OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
         let outcome = session.handle_set(&request).expect("well-formed containers");
         assert_eq!(outcome.events.len(), 2);
         assert!(outcome.events[0].contains("branch=0xc9 leaf=0x0001"));
@@ -640,13 +659,13 @@ mod tests {
     fn multiple_object_instances_keep_independent_scope() {
         let mut session = CtcSession::new();
         let request = [
-            OBJECT_BRANCH_V1, 0, 1, 1, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
-            OBJECT_BRANCH_V2, 0, 1, 4, 0, 0, 0, 2, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0,
+            OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
+            OBJECT_BRANCH, 0, 4, 4, 0, 0, 0, 0, EXTENDED_ATTRIBUTE, 0, 0xb3, 1, 0, 0,
         ];
         let outcome = session.handle_set(&request).expect("two object instances");
         assert_eq!(outcome.events.len(), 2);
-        assert!(outcome.events[0].contains("object=0x36:0x0001:0x00000001"));
-        assert!(outcome.events[1].contains("object=0x37:0x0001:0x00000002"));
+        assert!(outcome.events[0].contains("object=0x37:0x0001:0x01000001"));
+        assert!(outcome.events[1].contains("object=0x37:0x0004:0x00000000"));
     }
 
     #[test]
@@ -666,10 +685,24 @@ mod tests {
     }
 
     #[test]
+    fn object_index_encoding_accepts_only_defined_types_and_ranges() {
+        let port = [OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1];
+        let llid = [OBJECT_BRANCH, 0, 3, 4, 0, 0, 0xff, 0xff];
+        let ponif = [OBJECT_BRANCH, 0, 4, 4, 0, 0, 0, 1];
+        assert_eq!(parse_object(&port).unwrap().index, 0x01000001);
+        assert_eq!(parse_object(&llid).unwrap().index, 0xffff);
+        assert_eq!(parse_object(&ponif).unwrap().index, 1);
+        assert!(parse_object(&[0x36, 0, 1, 1, 1]).is_err());
+        assert!(parse_object(&[OBJECT_BRANCH, 0, 1, 4, 0, 0, 0, 1]).is_err());
+        assert!(parse_object(&[OBJECT_BRANCH, 0, 4, 4, 0, 0, 0, 2]).is_err());
+        assert!(parse_object(&[OBJECT_BRANCH, 0, 3, 4, 0, 1, 0, 0]).is_err());
+    }
+
+    #[test]
     fn multiple_variables_remain_in_the_same_object_scope() {
         let mut session = CtcSession::new();
         let request = [
-            OBJECT_BRANCH_V1, 0, 1, 1, 1,
+            OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1,
             EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
             EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
             0,
@@ -677,9 +710,9 @@ mod tests {
         let outcome = session.handle_set(&request).expect("two variables in one object");
         assert_eq!(outcome.events.len(), 2);
         assert!(outcome.events.iter().all(|event|
-            event.contains("object=0x36:0x0001:0x00000001")));
+            event.contains("object=0x37:0x0001:0x01000001")));
         assert_eq!(
-            outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH_V1).count(),
+            outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH).count(),
             1
         );
     }
