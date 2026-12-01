@@ -666,6 +666,42 @@ mod tests {
     }
 
     #[test]
+    fn multiple_variables_remain_in_the_same_object_scope() {
+        let mut session = CtcSession::new();
+        let request = [
+            OBJECT_BRANCH_V1, 0, 1, 1, 1,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
+            0,
+        ];
+        let outcome = session.handle_set(&request).expect("two variables in one object");
+        assert_eq!(outcome.events.len(), 2);
+        assert!(outcome.events.iter().all(|event|
+            event.contains("object=0x36:0x0001:0x00000001")));
+        assert_eq!(
+            outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH_V1).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn onu_serial_get_uses_only_the_active_kernel_identity() {
+        let session = CtcSession::new();
+        let mut config = OamConfig::default();
+        config.active_serial_number = Some(*b"OWRT1234");
+        assert_eq!(
+            session.get_value(EXTENDED_ATTRIBUTE, LEAF_ONU_SN, None, &config).unwrap(),
+            b"OWRT1234"
+        );
+
+        config.active_serial_number = None;
+        assert_eq!(
+            session.get_value(EXTENDED_ATTRIBUTE, LEAF_ONU_SN, None, &config),
+            Err(NO_RESOURCE)
+        );
+    }
+
+    #[test]
     fn unsupported_set_records_the_exact_leaf_and_result() {
         let mut session = CtcSession::new();
         let request = [EXTENDED_ATTRIBUTE, 0x00, 0x22, 0x01, 0x00, 0x00];
