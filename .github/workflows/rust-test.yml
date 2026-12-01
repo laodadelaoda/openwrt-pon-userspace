@@ -6,6 +6,7 @@ on:
       - ctc-oam-standard-audit
     paths:
       - "airoha-pon-daemons/src/**"
+      - "airoha-ponctl/src/**"
       - ".github/workflows/rust-test.yml"
   pull_request:
     branches:
@@ -23,5 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run unit tests
+      - name: Test PON control netlink library
+        run: cargo test --locked --manifest-path airoha-ponctl/src/Cargo.toml
+      - name: Test OAM daemon
         run: cargo test --locked --manifest-path airoha-pon-daemons/src/Cargo.toml
