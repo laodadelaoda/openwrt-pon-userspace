@@ -28,6 +28,7 @@ const EXTENDED_ATTRIBUTE: u8 = 0xc7;
 const EXTENDED_ACTION: u8 = 0xc9;
 
 const LEAF_ONU_SN: u16 = 0x0001;
+const LEAF_OPTICAL_DIAG: u16 = 0x0005;
 const LEAF_VLAN: u16 = 0x0021;
 
 const RESULT_OK: u8 = 0x80;
@@ -440,9 +441,11 @@ impl CtcSession {
         match (branch, leaf) {
             (EXTENDED_ATTRIBUTE, LEAF_ONU_SN) if object.is_none() =>
                 config.active_serial_number.map(|serial| serial.to_vec()).ok_or(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, LEAF_OPTICAL_DIAG) if object.is_none() =>
+                config.active_optical_diagnostics.map(|value| value.to_vec()).ok_or(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => Err(NO_RESOURCE),
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007 | 0x000c
+            (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007 | 0x000c
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
@@ -714,6 +717,33 @@ mod tests {
         assert_eq!(
             outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH).count(),
             1
+        );
+    }
+
+    #[test]
+    fn optical_diagnosis_get_returns_only_live_ten_byte_ddmi_data() {
+        let session = CtcSession::new();
+        let mut config = OamConfig::default();
+        let expected = [0x1e, 0x91, 0x80, 0xab, 0x10, 0xca, 0x57, 0xfa, 0x00, 0x76];
+        config.active_optical_diagnostics = Some(expected);
+        assert_eq!(
+            session.get_value(EXTENDED_ATTRIBUTE, LEAF_OPTICAL_DIAG, None, &config).unwrap(),
+            expected
+        );
+
+        config.active_optical_diagnostics = None;
+        assert_eq!(
+            session.get_value(EXTENDED_ATTRIBUTE, LEAF_OPTICAL_DIAG, None, &config),
+            Err(NO_RESOURCE)
+        );
+        assert_eq!(
+            session.get_value(
+                EXTENDED_ATTRIBUTE,
+                LEAF_OPTICAL_DIAG,
+                Some(Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PONIF, index: 0, encoded_len: 8 }),
+                &config
+            ),
+            Err(BAD_PARAMETERS)
         );
     }
 
