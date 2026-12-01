@@ -623,6 +623,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ctc_version_negotiation_selects_a_locally_supported_advertised_version() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+        let offer = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 15,
+            0x11, 0x11, 0x11, 1, 0,
+            0x11, 0x11, 0x11, 0x21,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+
+        let response = session.handle_information_tlv(&offer, &config)
+            .expect("valid CTC version offer")
+            .expect("CTC response");
+        assert_eq!(response[5], 1);
+        assert_eq!(response[6], 0);
+        assert_eq!(session.snapshot().discovery_state, "version-offered");
+
+        let selection = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 7,
+            0x11, 0x11, 0x11, 1, 0x30,
+        ];
+        session.handle_information_tlv(&selection, &config)
+            .expect("valid CTC version selection");
+        assert_eq!(session.snapshot().discovery_state, "operational");
+        assert_eq!(session.snapshot().selected_version, Some(0x30));
+    }
+
+    #[test]
     fn ctc_version_list_requires_matching_oui_and_valid_header_fields() {
         let mut session = CtcSession::new();
         let config = OamConfig::default();
