@@ -493,6 +493,7 @@ fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str>
 fn valid_object_index(leaf: u16, index: u32) -> bool {
     match leaf {
         OBJECT_LEAF_PORT => (index >> 24) == 0x01
+            && (index & 0x00ff_0000) == 0
             && matches!(index & 0xffff, 1..=255 | 0xffff),
         OBJECT_LEAF_LLID => index <= 0x0000_ffff,
         OBJECT_LEAF_PONIF => index <= 1,
@@ -699,6 +700,7 @@ mod tests {
         assert_eq!(parse_object(&ponif).unwrap().index, 1);
         assert!(parse_object(&[0x36, 0, 1, 1, 1]).is_err());
         assert!(parse_object(&[OBJECT_BRANCH, 0, 1, 4, 0, 0, 0, 1]).is_err());
+        assert!(parse_object(&[OBJECT_BRANCH, 0, 1, 4, 1, 1, 0, 1]).is_err());
         assert!(parse_object(&[OBJECT_BRANCH, 0, 4, 4, 0, 0, 0, 2]).is_err());
         assert!(parse_object(&[OBJECT_BRANCH, 0, 3, 4, 0, 1, 0, 0]).is_err());
     }
