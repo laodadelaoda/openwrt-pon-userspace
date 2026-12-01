@@ -606,7 +606,11 @@ fn valid_u32_enum(value: &[u8], allowed: &[u32]) -> bool {
 }
 
 fn valid_fast_leave_ability(value: &[u8]) -> bool {
-    if value.len() < 8 || (value.len() - 4) % 4 != 0 {
+    if value.len() < 4 {
+        return false;
+    }
+    let count = u32::from_be_bytes([value[0], value[1], value[2], value[3]]) as usize;
+    if count > 6 || value.len() != 4 + count * 4 {
         return false;
     }
     value[4..].chunks_exact(4).all(|entry| {
@@ -1038,8 +1042,10 @@ mod tests {
     fn fast_leave_attributes_and_action_validate_standard_enums() {
         assert!(valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0]));
         assert!(valid_fast_leave_ability(&[0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 3]));
+        assert!(valid_fast_leave_ability(&[0, 0, 0, 0]));
         assert!(!valid_fast_leave_ability(&[0, 0, 0, 1]));
         assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 4]));
+        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]));
 
         assert!(valid_u32_enum(&[0, 0, 0, 1], &[1, 2]));
         assert!(valid_u32_enum(&[0, 0, 0, 2], &[1, 2]));
