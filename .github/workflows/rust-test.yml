@@ -1,6 +1,7 @@
 name: Rust tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - ctc-oam-standard-audit
@@ -14,6 +15,7 @@ on:
       - main
     paths:
       - "airoha-pon-daemons/src/**"
+      - "airoha-pon-daemons/Makefile"
       - "airoha-ponctl/src/**"
       - ".github/workflows/rust-test.yml"
 
