@@ -37,7 +37,7 @@ impl Default for OamConfig {
             chipset_id: [0x00, 0x00, 0x75, 0x81, 0x00, 0x00, 0x00, 0x00],
             loid: Vec::new(),
             loid_password: Vec::new(),
-            ge_ports: 1,
+            ge_ports: 4,
             active_serial_number: None,
         }
     }
