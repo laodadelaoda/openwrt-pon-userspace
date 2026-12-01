@@ -31,6 +31,12 @@ define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) ./src/Cargo.toml ./src/Cargo.lock ./src/LICENSE $(PKG_BUILD_DIR)/
 	$(CP) ./src/src $(PKG_BUILD_DIR)/
+	# Stage the sibling crate in a target-local path for Cargo's path dependency.
+	mkdir -p $(PKG_BUILD_DIR)/../airoha-ponctl-dep
+	$(CP) $(CURDIR)/../airoha-ponctl/src/Cargo.toml $(CURDIR)/../airoha-ponctl/src/Cargo.lock $(PKG_BUILD_DIR)/../airoha-ponctl-dep/
+	$(CP) $(CURDIR)/../airoha-ponctl/src/src $(PKG_BUILD_DIR)/../airoha-ponctl-dep/
+	sed -i 's|../../airoha-ponctl/src|../airoha-ponctl-dep|' $(PKG_BUILD_DIR)/Cargo.toml
+
 endef
 
 define Package/airoha-pond/install

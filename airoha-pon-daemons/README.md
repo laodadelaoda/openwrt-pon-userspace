@@ -46,7 +46,8 @@ config oam 'line0_oam'
 	option chipset_id ''
 	option loid ''
 	option loid_password ''
-	option ge_ports '1'
+	# Nokia XG-040G-MD: LAN1 is 2.5GbE; LAN2-LAN4 are 1GbE.
+	option ge_ports '4'
 ```
 
 `mode` accepts `xgpon`, `xgspon`, `epon-10g-1g` and `epon-10g-10g`. An empty value keeps the current driver mode. `omcc_version` accepts `0xb0` and `0x86`.

@@ -43,6 +43,7 @@ load_iptv_config() {
 	config_get SERVICE_VLAN config service_vlan
 	config_get MULTICAST_VLAN config multicast_vlan
 	config_get IGMP_VLAN config igmp_vlan
+	config_get PCP config pcp 5
 }
 
 find_br_lan() {
@@ -116,6 +117,10 @@ validate_config() {
 		[ "$MULTICAST_VLAN" != "$SERVICE_VLAN" ] || fail "Leave the multicast VLAN empty when it matches the service VLAN"
 	fi
 	[ -z "$IGMP_VLAN" ] || validate_vlan "$IGMP_VLAN" || fail "IGMP upstream VLAN must be between 1 and 4094"
+	case "$PCP" in
+		''|*[!0-9]*) fail "802.1p PCP must be between 0 and 7" ;;
+	esac
+	[ "$PCP" -le 7 ] || fail "802.1p PCP must be between 0 and 7"
 
 	[ -e "/sys/class/net/$LAN_PORT" ] || fail "LAN port $LAN_PORT was not found"
 	[ -e "/sys/class/net/$UPLINK" ] || fail "Uplink device $UPLINK was not found"
@@ -237,6 +242,8 @@ write_network_config() {
 		uci set network.luci_iptv_service_vlan.ifname="$UPLINK"
 		uci set network.luci_iptv_service_vlan.vid="$SERVICE_VLAN"
 		uci set network.luci_iptv_service_vlan.name='ct-iptv-svc'
+		# Map default Linux packet priority 0 to the configured 802.1p PCP.
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping="0:$PCP"
 
 		if [ -n "$MULTICAST_VLAN" ]; then
 			uci set network.luci_iptv_multicast_vlan='device'
@@ -244,6 +251,7 @@ write_network_config() {
 			uci set network.luci_iptv_multicast_vlan.ifname="$UPLINK"
 			uci set network.luci_iptv_multicast_vlan.vid="$MULTICAST_VLAN"
 			uci set network.luci_iptv_multicast_vlan.name='ct-iptv-mc'
+			uci add_list network.luci_iptv_multicast_vlan.egress_qos_mapping="0:$PCP"
 		fi
 
 		if [ "$IGMP_PORT" = 'ct-iptv-igmp' ]; then
@@ -252,6 +260,7 @@ write_network_config() {
 			uci set network.luci_iptv_igmp_vlan.ifname="$UPLINK"
 			uci set network.luci_iptv_igmp_vlan.vid="$IGMP_VLAN"
 			uci set network.luci_iptv_igmp_vlan.name='ct-iptv-igmp'
+			uci add_list network.luci_iptv_igmp_vlan.egress_qos_mapping="0:$PCP"
 		fi
 
 		uci set network.luci_iptv_bridge='device'

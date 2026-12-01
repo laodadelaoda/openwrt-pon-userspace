@@ -20,6 +20,7 @@ pub struct OamConfig {
     pub loid_password: Vec<u8>,
     pub ge_ports: u8,
     pub active_serial_number: Option<[u8; 8]>,
+    pub active_optical_diagnostics: Option<[u8; 10]>,
 }
 
 impl Default for OamConfig {
@@ -37,8 +38,9 @@ impl Default for OamConfig {
             chipset_id: [0x00, 0x00, 0x75, 0x81, 0x00, 0x00, 0x00, 0x00],
             loid: Vec::new(),
             loid_password: Vec::new(),
-            ge_ports: 1,
+            ge_ports: 4,
             active_serial_number: None,
+            active_optical_diagnostics: None,
         }
     }
 }
@@ -102,6 +104,12 @@ impl OamConfig {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "ctc_versions is empty",
+            ));
+        }
+        if self.ge_ports > 64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "ge_ports must not exceed the 64-port capability bitmap",
             ));
         }
         Ok(())
@@ -243,6 +251,18 @@ mod tests {
         assert!(!oam.ctc_enabled());
         assert_eq!(oam.ctc_oui, OamConfig::default().ctc_oui);
         assert_eq!(oam.ctc_versions, OamConfig::default().ctc_versions);
+    }
+
+    #[test]
+    fn ge_port_count_must_fit_capability_bitmap() {
+        let config = PonConfig::parse(
+            "config oam 'line0_oam'\n\
+             \toption line 'line0'\n\
+             \toption ge_ports '65'\n",
+        )
+        .unwrap();
+        let oam = OamConfig::from_section(config.linked_section("oam", "line0").unwrap());
+        assert!(oam.is_err());
     }
 
     #[test]
