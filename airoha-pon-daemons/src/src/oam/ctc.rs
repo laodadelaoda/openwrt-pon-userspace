@@ -809,8 +809,10 @@ mod tests {
             &config,
         ).expect("valid authentication request");
         let response = result.response.unwrap();
-        assert_eq!(&response[8..32], &[0; 21].iter().copied().chain(*b"ABC").collect::<Vec<_>>());
-        assert_eq!(&response[32..44], &[0; 10].iter().copied().chain(*b"PW").collect::<Vec<_>>());
+        assert_eq!(&response[8..29], &[0; 21]);
+        assert_eq!(&response[29..32], b"ABC");
+        assert_eq!(&response[32..42], &[0; 10]);
+        assert_eq!(&response[42..44], b"PW");
 
         assert_eq!(
             session.set_value(
