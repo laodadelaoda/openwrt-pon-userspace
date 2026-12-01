@@ -6,6 +6,7 @@ on:
       - ctc-oam-standard-audit
     paths:
       - "airoha-pon-daemons/src/**"
+      - "airoha-pon-daemons/Makefile"
       - "airoha-ponctl/src/**"
       - ".github/workflows/rust-test.yml"
   pull_request:
