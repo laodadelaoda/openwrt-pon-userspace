@@ -42,7 +42,7 @@ The parser and dispatcher have been revised as follows:
 - GET 0xc7/0x0001 returns only the active serial number read from the driver's `xpon/active_serial_number` sysfs attribute. It does not synthesize a serial from vendor ID and MAC.
 - GET 0xc7/0x0005 returns the ten raw SFF-8472 words only when the driver's xPON Generic Netlink frontend diagnostics report no error, the EN7572 driver's calibration-ready state, and all five values within their 16-bit ranges. The byte order is Temperature, Voltage, TX Bias, TX Power, RX Power, each big-endian.
 - Other recognized attributes without a verified live source return 0x87. Static UCI defaults are not presented as live hardware state.
-- SET 0x07/0x013a validates the four-byte FEC enumeration (1–3), then returns 0x87 because the EPON driver has no callable FEC mode control. VLAN and multicast SETs likewise return 0x87 because there is no verified EPON VLAN/multicast programming API. No SET path returns 0x80 without a real backend operation.
+- SET 0x07/0x013a validates the four-byte FEC SET enumeration (2 or 3; 1 is the unknown/initializing status value), then returns 0x87 because the EPON driver has no callable FEC mode control. VLAN and multicast SETs likewise return 0x87 because there is no verified EPON VLAN/multicast programming API. No SET path returns 0x80 without a real backend operation.
 - Unknown leaves and invalid SET enum values return the existing bad-parameter response (0x86). Malformed container lengths and invalid object-instance TLVs are rejected before a response is built.
 
 ## Linux and driver interface audit
@@ -63,7 +63,7 @@ The Rust tests now cover:
 - Multiple variables within one object and transitions between Port and PONIF objects.
 - Object branch, width, object type, and instance-index ranges.
 - VariableWidth truncation and the zero-means-128 rule.
-- FEC four-byte length and enumeration values.
+- FEC four-byte length and SET enumeration values 2/3 (rejecting status value 1).
 - Active ONU serial number and ten-byte optical diagnosis encoding.
 - Rejection of missing/unready/out-of-range optical diagnostics.
 
