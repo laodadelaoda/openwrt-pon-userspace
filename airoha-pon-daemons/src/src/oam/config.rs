@@ -20,6 +20,7 @@ pub struct OamConfig {
     pub loid_password: Vec<u8>,
     pub ge_ports: u8,
     pub active_serial_number: Option<[u8; 8]>,
+    pub active_optical_diagnostics: Option<[u8; 10]>,
 }
 
 impl Default for OamConfig {
@@ -39,6 +40,7 @@ impl Default for OamConfig {
             loid_password: Vec::new(),
             ge_ports: 4,
             active_serial_number: None,
+            active_optical_diagnostics: None,
         }
     }
 }
