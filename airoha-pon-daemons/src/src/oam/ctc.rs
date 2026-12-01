@@ -459,7 +459,7 @@ impl CtcSession {
             (STANDARD_ATTRIBUTE, 0x013a) if object.is_none() => {
                 if value.len() != 4 { return BAD_PARAMETERS; }
                 let mode = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
-                if !(1..=3).contains(&mode) { return BAD_PARAMETERS; }
+                if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
             (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0042 | 0x0045)
@@ -675,6 +675,8 @@ mod tests {
     fn fec_mode_validates_four_byte_enum_before_backend_check() {
         let mut session = CtcSession::new();
         assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,2]), NO_RESOURCE);
+        assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,3]), NO_RESOURCE);
+        assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,1]), BAD_PARAMETERS);
         assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,4]), BAD_PARAMETERS);
         assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,2]), BAD_PARAMETERS);
     }
