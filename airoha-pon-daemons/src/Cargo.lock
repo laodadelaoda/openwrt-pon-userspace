@@ -14,10 +14,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "airoha-ponctl"
+version = "0.2.0"
+
+[[package]]
 name = "airoha-pon-daemons"
 version = "0.3.0"
 dependencies = [
  "aes",
+ "airoha-ponctl",
  "cmac",
 ]
 
