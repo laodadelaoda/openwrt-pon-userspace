@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use std::collections::BTreeSet;
-
 use super::config::{fixed_width, fixed_width_right, OamConfig};
 use crate::wire::{Reader, Writer};
 
@@ -29,14 +27,9 @@ const EXTENDED_ATTRIBUTE: u8 = 0xc7;
 const EXTENDED_ACTION: u8 = 0xc9;
 
 const LEAF_ONU_SN: u16 = 0x0001;
-const LEAF_FIRMWARE_VERSION: u16 = 0x0002;
-const LEAF_CHIPSET_ID: u16 = 0x0003;
-const LEAF_ONU_CAPABILITIES_1: u16 = 0x0004;
-const LEAF_ONU_CAPABILITIES_2: u16 = 0x0007;
-const LEAF_ONU_CAPABILITIES_3: u16 = 0x000c;
 const LEAF_VLAN: u16 = 0x0021;
 
-const SET_OK: u8 = 0x80;
+const RESULT_OK: u8 = 0x80;
 const BAD_PARAMETERS: u8 = 0x86;
 const NO_RESOURCE: u8 = 0x87;
 
@@ -53,13 +46,6 @@ struct Object {
     leaf: u16,
     index: u32,
     encoded_len: usize,
-}
-
-#[derive(Clone, Debug)]
-struct VlanConfiguration {
-    object_index: u32,
-    mode: u8,
-    raw: Vec<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +81,6 @@ pub struct CtcSession {
     get_requests: u64,
     set_requests: u64,
     unsupported_requests: u64,
-    vlan: Option<VlanConfiguration>,
 }
 
 impl CtcSession {
@@ -108,7 +93,6 @@ impl CtcSession {
             get_requests: 0,
             set_requests: 0,
             unsupported_requests: 0,
-            vlan: None,
         }
     }
 
@@ -256,12 +240,9 @@ impl CtcSession {
             get_requests: self.get_requests,
             set_requests: self.set_requests,
             unsupported_requests: self.unsupported_requests,
-            vlan_object: self
-                .vlan
-                .as_ref()
-                .map(|configuration| configuration.object_index),
-            vlan_mode: self.vlan.as_ref().map(|configuration| configuration.mode),
-            vlan_ids: self.vlan.as_ref().map(vlan_ids).unwrap_or_default(),
+            vlan_object: None,
+            vlan_mode: None,
+            vlan_ids: Vec::new(),
         }
     }
 
@@ -337,7 +318,7 @@ impl CtcSession {
         &mut self,
         data: &[u8],
         config: &OamConfig,
-        source_mac: [u8; 6],
+        _source_mac: [u8; 6],
     ) -> Result<VariableOutcome, &'static str> {
         let mut offset = 0;
         let mut object = None;
@@ -348,6 +329,9 @@ impl CtcSession {
         while offset < data.len() {
             let branch = data[offset];
             if branch == 0 {
+                if data[offset..].iter().any(|byte| *byte != 0) {
+                    return Err("CTC padding contains non-zero data");
+                }
                 break;
             }
             if branch == OBJECT_BRANCH_V1 || branch == OBJECT_BRANCH_V2 {
@@ -362,7 +346,7 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let value = self.get_value(branch, leaf, object, config, source_mac);
+            let value = self.get_value(branch, leaf, object, config);
             if object.is_some() && !object_written {
                 encode_object(&mut response, object.expect("object was checked"));
                 object_written = true;
@@ -375,7 +359,7 @@ impl CtcSession {
                         branch,
                         leaf,
                         value.len(),
-                        SET_OK,
+                        RESULT_OK,
                         None,
                     ));
                     encode_data_tlv(&mut response, branch, leaf, &value);
@@ -420,22 +404,7 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let (value, consumed) = if branch == EXTENDED_ACTION && leaf == 0x0001 {
-                (&[][..], 3)
-            } else {
-                if offset + 4 > data.len() {
-                    return Err("CTC SET value length is missing");
-                }
-                let width = if data[offset + 3] == 0 {
-                    128
-                } else {
-                    data[offset + 3] as usize
-                };
-                if offset + 4 + width > data.len() {
-                    return Err("CTC SET value is truncated");
-                }
-                (&data[offset + 4..offset + 4 + width], 4 + width)
-            };
+            let (value, consumed) = parse_variable_container(&data[offset..])?;
 
             let result = self.set_value(branch, leaf, object, value);
             events.push(format_variable_event(
@@ -461,84 +430,33 @@ impl CtcSession {
         })
     }
 
-    fn get_value(
-        &self,
-        branch: u8,
-        leaf: u16,
-        object: Option<Object>,
-        config: &OamConfig,
-        source_mac: [u8; 6],
-    ) -> Result<Vec<u8>, u8> {
-        if branch != EXTENDED_ATTRIBUTE {
-            return Err(BAD_PARAMETERS);
-        }
-
-        match leaf {
-            LEAF_ONU_SN if object.is_none() => Ok(config.onu_serial(source_mac).to_vec()),
-            LEAF_FIRMWARE_VERSION if object.is_none() => {
-                Ok(config.firmware_version.iter().copied().take(127).collect())
-            }
-            LEAF_CHIPSET_ID if object.is_none() => Ok(config.chipset_id.to_vec()),
-            LEAF_ONU_CAPABILITIES_1 if object.is_none() => {
-                let mut value = vec![0; 26];
-                value[0] = 0x01;
-                value[1] = config.ge_ports;
-                for port in 0..config.ge_ports.min(64) {
-                    value[2 + 7 - (port as usize / 8)] |= 1 << (port % 8);
-                }
-                value[21] = 8;
-                value[22] = 8;
-                value[23] = 8;
-                value[24] = 8;
-                Ok(value)
-            }
-            LEAF_ONU_CAPABILITIES_2 if object.is_none() => {
-                // HGU profile with one LLID, one PON port, and one GE UNI class.
-                let mut value = Vec::with_capacity(15);
-                value.extend_from_slice(&1u32.to_be_bytes());
-                value.extend_from_slice(&[0, 0, 1, 0, 1]);
-                value.extend_from_slice(&0u32.to_be_bytes());
-                value.extend_from_slice(&(config.ge_ports as u16).to_be_bytes());
-                Ok(value)
-            }
-            LEAF_ONU_CAPABILITIES_3 if object.is_none() => Ok(vec![0, 0, 1]),
-            LEAF_VLAN => {
-                let object = object.ok_or(BAD_PARAMETERS)?;
-                if object.leaf != OBJECT_LEAF_PORT {
-                    return Err(BAD_PARAMETERS);
-                }
-                // The HGU reports transparent mode and publishes received Set rules for netifd.
-                Ok(vec![0])
-            }
-            _ => Err(if leaf == 0x0005 {
-                NO_RESOURCE
-            } else {
-                BAD_PARAMETERS
-            }),
+    fn get_value(&self, branch: u8, leaf: u16, object: Option<Object>, config: &OamConfig) -> Result<Vec<u8>, u8> {
+        match (branch, leaf) {
+            (EXTENDED_ATTRIBUTE, LEAF_ONU_SN) if object.is_none() =>
+                config.active_serial_number.map(|serial| serial.to_vec()).ok_or(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN)
+                if object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT) => Err(NO_RESOURCE),
+            (STANDARD_ATTRIBUTE, 0x0139 | 0x013a)
+            | (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007 | 0x000c | 0x0017 | 0x0042 | 0x0043 | 0x0045 | 0x0046 | 0x00b1 | 0x00b2 | 0x00b3) => Err(NO_RESOURCE),
+            _ => Err(BAD_PARAMETERS),
         }
     }
 
     fn set_value(&mut self, branch: u8, leaf: u16, object: Option<Object>, value: &[u8]) -> u8 {
-        if branch != EXTENDED_ATTRIBUTE || leaf != LEAF_VLAN {
-            self.unsupported_requests += 1;
-            return BAD_PARAMETERS;
+        match (branch, leaf) {
+            (STANDARD_ATTRIBUTE, 0x013a) if object.is_none() => {
+                if value.len() != 4 { return BAD_PARAMETERS; }
+                let mode = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
+                if !(1..=3).contains(&mode) { return BAD_PARAMETERS; }
+                NO_RESOURCE
+            }
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0042 | 0x0045)
+                if object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT) => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ACTION, 0x0001 | 0x0048) => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3) => NO_RESOURCE,
+            _ => { self.unsupported_requests += 1; BAD_PARAMETERS }
         }
-        let object = match object {
-            Some(object) if object.leaf == OBJECT_LEAF_PORT => object,
-            _ => return BAD_PARAMETERS,
-        };
-        let mode = match value.first().copied() {
-            Some(mode @ 0..=4) => mode,
-            _ => return BAD_PARAMETERS,
-        };
-
-        // The HGU data path preserves OLT-provisioned tags for Linux VLAN and netifd policy.
-        self.vlan = Some(VlanConfiguration {
-            object_index: object.index,
-            mode,
-            raw: value.to_vec(),
-        });
-        SET_OK
     }
 }
 
@@ -548,6 +466,15 @@ fn with_org_header(oui: [u8; 3], opcode: u8, data: Vec<u8>) -> Vec<u8> {
     payload.u8(opcode);
     payload.bytes(&data);
     payload.into_vec()
+}
+
+fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str> {
+    if data.len() < 4 { return Err("CTC SET VariableContainer header is truncated"); }
+    if !is_attribute_or_action(data[0]) { return Err("CTC SET VariableContainer has an invalid branch"); }
+    let width = if data[3] == 0 { 128 } else { data[3] as usize };
+    let end = 4usize.checked_add(width).ok_or("CTC SET VariableContainer length overflow")?;
+    if data.len() < end { return Err("CTC SET VariableContainer value is truncated"); }
+    Ok((&data[4..end], end))
 }
 
 fn parse_object(data: &[u8]) -> Result<Object, &'static str> {
@@ -648,20 +575,6 @@ fn is_attribute_or_action(branch: u8) -> bool {
     )
 }
 
-fn vlan_ids(configuration: &VlanConfiguration) -> Vec<u16> {
-    let mut ids = BTreeSet::new();
-    let data = &configuration.raw;
-    if data.len() < 5 || configuration.mode == 0 {
-        return Vec::new();
-    }
-
-    for tag in data[1..].chunks_exact(4) {
-        let value = u32::from_be_bytes([tag[0], tag[1], tag[2], tag[3]]);
-        ids.insert((value & 0x0fff) as u16);
-    }
-    ids.into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,35 +614,55 @@ mod tests {
     }
 
     #[test]
-    fn vlan_set_records_object_leaf_result_and_value() {
+    fn vlan_set_is_not_acknowledged_without_a_data_path_backend() {
+        let mut session = CtcSession::new();
+        let request = [OBJECT_BRANCH_V1, 0, 1, 1, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
+        let outcome = session.handle_set(&request).expect("well-formed VLAN SET");
+        assert_eq!(outcome.events.len(), 1);
+        assert!(outcome.events[0].contains("result=0x87"));
+        assert_eq!(session.snapshot().vlan_object, None);
+        assert_eq!(session.snapshot().vlan_mode, None);
+        assert!(session.snapshot().vlan_ids.is_empty());
+    }
+
+    #[test]
+    fn action_container_length_does_not_shift_following_variable() {
+        let mut session = CtcSession::new();
+        let request = [EXTENDED_ACTION, 0, 1, 4, 0xde, 0xad, 0xbe, 0xef, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
+        let outcome = session.handle_set(&request).expect("well-formed containers");
+        assert_eq!(outcome.events.len(), 2);
+        assert!(outcome.events[0].contains("branch=0xc9 leaf=0x0001"));
+        assert!(outcome.events[0].contains("length=4 result=0x87"));
+        assert!(outcome.events[1].contains("branch=0xc7 leaf=0x0021"));
+    }
+
+    #[test]
+    fn multiple_object_instances_keep_independent_scope() {
         let mut session = CtcSession::new();
         let request = [
-            OBJECT_BRANCH_V1,
-            0x00,
-            0x01,
-            0x01,
-            0x01,
-            EXTENDED_ATTRIBUTE,
-            0x00,
-            0x21,
-            0x05,
-            0x01,
-            0x00,
-            0x00,
-            0x00,
-            0x64,
-            0x00,
+            OBJECT_BRANCH_V1, 0, 1, 1, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
+            OBJECT_BRANCH_V2, 0, 1, 4, 0, 0, 0, 2, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0,
         ];
+        let outcome = session.handle_set(&request).expect("two object instances");
+        assert_eq!(outcome.events.len(), 2);
+        assert!(outcome.events[0].contains("object=0x36:0x0001:0x00000001"));
+        assert!(outcome.events[1].contains("object=0x37:0x0001:0x00000002"));
+    }
 
-        let outcome = session.handle_set(&request).expect("valid VLAN SET");
+    #[test]
+    fn fec_mode_validates_four_byte_enum_before_backend_check() {
+        let mut session = CtcSession::new();
+        assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,2]), NO_RESOURCE);
+        assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,4]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,2]), BAD_PARAMETERS);
+    }
 
-        assert_eq!(outcome.events.len(), 1);
-        assert_eq!(
-            outcome.events[0],
-            "CTC SET object=0x36:0x0001:0x00000001 branch=0xc7 leaf=0x0021 \
-             length=5 result=0x80 value=0100000064"
-        );
-        assert_eq!(session.snapshot().vlan_ids, vec![100]);
+    #[test]
+    fn set_container_rejects_truncated_and_zero_means_128() {
+        assert!(parse_variable_container(&[EXTENDED_ATTRIBUTE, 0, 1]).is_err());
+        assert!(parse_variable_container(&[EXTENDED_ATTRIBUTE, 0, 1, 4, 1, 2, 3]).is_err());
+        let mut v = vec![EXTENDED_ATTRIBUTE, 0, 1, 0]; v.extend_from_slice(&[0x5a;128]);
+        assert_eq!(parse_variable_container(&v).unwrap().0.len(), 128);
     }
 
     #[test]
