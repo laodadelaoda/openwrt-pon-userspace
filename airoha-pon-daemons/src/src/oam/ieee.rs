@@ -18,7 +18,7 @@ pub struct IeeeSession {
 impl IeeeSession {
     pub fn new() -> Self {
         Self {
-            revision: 1,
+            revision: 0,
             information_rx: 0,
             event_rx: 0,
         }
@@ -86,4 +86,20 @@ fn local_information(revision: u16, source_mac: [u8; 6]) -> Vec<u8> {
     information.extend_from_slice(&source_mac[..3]);
     information.extend_from_slice(&[0; 4]);
     information
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_information_revision_starts_at_zero() {
+        let session = IeeeSession::new();
+        assert_eq!(session.revision, 0);
+
+        let tlv = local_information(session.revision, [0x02, 0, 0, 0, 0, 1]);
+        assert_eq!(&tlv[3..5], &[0, 0]);
+        assert_eq!(tlv[6], 0x08);
+    }
 }
