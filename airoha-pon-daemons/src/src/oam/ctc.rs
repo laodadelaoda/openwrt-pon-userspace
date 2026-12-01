@@ -1035,7 +1035,7 @@ mod tests {
 
     #[test]
     fn multicast_control_validates_action_type_count_and_entry_layout() {
-        let mac_entry = [0, 1, 0, 47, 1, 0, 0x01, 0x00, 0x5e, 0, 0, 1];
+        let mac_entry = [0, 1, 0, 47, 0x01, 0x00, 0x5e, 0, 0, 1];
         let mut add = vec![0x01, 0x01, 0x01];
         add.extend_from_slice(&mac_entry);
         assert!(valid_multicast_control_container(&add, false));
@@ -1088,7 +1088,7 @@ mod tests {
                 EXTENDED_ATTRIBUTE,
                 0x0041,
                 Some(Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x01000001, encoded_len: 8 }),
-                &[0, 47],
+                &[0x01, 0, 47],
             ),
             NO_RESOURCE
         );
