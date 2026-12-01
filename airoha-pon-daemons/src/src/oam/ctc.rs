@@ -356,7 +356,30 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let value = self.get_value(branch, leaf, object, config);
+            let (query_value, consumed) = if branch == EXTENDED_ATTRIBUTE
+                && matches!(leaf, 0x0041 | 0x0044)
+            {
+                let (value, consumed) = parse_variable_container(&data[offset..])?;
+                (Some(value), consumed)
+            } else {
+                (None, 3)
+            };
+            let value = match (branch, leaf, object, query_value) {
+                (EXTENDED_ATTRIBUTE, 0x0041, Some(port), Some(value))
+                    if object_is_port(Some(port)) =>
+                {
+                    if value == [0x03] { Err(NO_RESOURCE) } else { Err(BAD_PARAMETERS) }
+                }
+                (EXTENDED_ATTRIBUTE, 0x0044, None, Some(value)) => {
+                    if valid_multicast_control_container(value, true) {
+                        Err(NO_RESOURCE)
+                    } else {
+                        Err(BAD_PARAMETERS)
+                    }
+                }
+                _ if query_value.is_some() => Err(BAD_PARAMETERS),
+                _ => self.get_value(branch, leaf, object, config),
+            };
             if object.is_some() && !object_written {
                 encode_object(&mut response, object.expect("object was checked"));
                 object_written = true;
@@ -381,7 +404,7 @@ impl CtcSession {
                     encode_result_tlv(&mut response, branch, leaf, code);
                 }
             }
-            offset += 3;
+            offset += consumed;
         }
         response.u8(0);
         Ok(VariableOutcome {
@@ -486,6 +509,9 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
                 if valid_multicast_vlan_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
+            (EXTENDED_ATTRIBUTE, 0x0044) if object.is_none() => {
+                if valid_multicast_control_container(value, false) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
             (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
                 if valid_multicast_tag_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
@@ -495,7 +521,7 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
                 if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, 0x0044 | 0x0047) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => NO_RESOURCE,
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => NO_RESOURCE,
             (EXTENDED_ACTION, 0x0001 | 0x0048) if object.is_none() => NO_RESOURCE,
@@ -561,6 +587,46 @@ fn valid_multicast_tag_operation(value: &[u8]) -> bool {
         }
         _ => false,
     }
+}
+
+fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let action = value[0];
+    if action == 0x02 {
+        return value.len() == 1;
+    }
+    if action != 0x00 && action != 0x01 && !(allow_query && action == 0x03) {
+        return false;
+    }
+    if value.len() < 3 {
+        return false;
+    }
+    let control_type = value[1];
+    let count = value[2] as usize;
+    let entry_size = match control_type {
+        0x00 | 0x01 | 0x03 => 10,
+        0x02 => 12,
+        0x04 => 20,
+        0x05 => 24,
+        _ => return false,
+    };
+    if value.len() != 3 + count * entry_size {
+        return false;
+    }
+    if action != 0x03 && count == 0 {
+        return false;
+    }
+
+    value[3..].chunks_exact(entry_size).all(|entry| {
+        match control_type {
+            0x00 => entry[2..4] == [0, 0],
+            0x01 | 0x03 | 0x04 => valid_vlan_id(&entry[2..4]),
+            0x02 | 0x05 => true,
+            _ => false,
+        }
+    })
 }
 
 fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str> {
@@ -936,6 +1002,26 @@ mod tests {
         assert!(!valid_multicast_vlan_operation(&[0x03]));
         assert!(!valid_multicast_vlan_operation(&[0x01, 0x0f, 0xff]));
         assert!(!valid_multicast_vlan_operation(&[0x01, 0, 45, 0, 46, 0, 47, 0, 48, 0, 49]));
+    }
+
+    #[test]
+    fn multicast_control_validates_action_type_count_and_entry_layout() {
+        let mac_entry = [0, 1, 0, 47, 1, 0, 0x01, 0x00, 0x5e, 0, 0, 1];
+        let mut add = vec![0x01, 0x01, 0x01];
+        add.extend_from_slice(&mac_entry);
+        assert!(valid_multicast_control_container(&add, false));
+        assert!(!valid_multicast_control_container(&add, true) || add[0] == 0x03);
+
+        assert!(valid_multicast_control_container(&[0x02], false));
+        assert!(!valid_multicast_control_container(&[0x02, 0], false));
+        assert!(!valid_multicast_control_container(&[0x01, 0x01, 0], false));
+        assert!(!valid_multicast_control_container(&[0x01, 0x06, 1], false));
+
+        let mut query = vec![0x03, 0x01, 0x00];
+        assert!(valid_multicast_control_container(&query, true));
+        assert!(!valid_multicast_control_container(&query, false));
+        query[0] = 0x00;
+        assert!(!valid_multicast_control_container(&query, false));
     }
 
     #[test]
