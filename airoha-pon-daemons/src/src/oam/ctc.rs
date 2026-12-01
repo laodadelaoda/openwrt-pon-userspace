@@ -257,15 +257,14 @@ impl CtcSession {
             return Err("CTC authentication message is truncated");
         }
         let code = data[0];
-        let length = u16::from_be_bytes([data[1], data[2]]);
+        let length = u16::from_be_bytes([data[1], data[2]]) as usize;
+        if data.len() != 3 + length {
+            return Err("CTC authentication data length does not match the message");
+        }
 
         match code {
-            AUTH_REQUEST if length == 1 || length == 0x0101 => {
-                let auth_type = if length == 0x0101 {
-                    AUTH_TYPE_LOID_PASSWORD
-                } else {
-                    *data.get(3).ok_or("CTC authentication type is missing")?
-                };
+            AUTH_REQUEST if length == 1 => {
+                let auth_type = data[3];
                 self.authentication = "pending";
                 self.authentication_failure = None;
 
@@ -274,9 +273,9 @@ impl CtcSession {
                 if auth_type == AUTH_TYPE_LOID_PASSWORD {
                     response.be16(0x0025);
                     response.u8(AUTH_TYPE_LOID_PASSWORD);
-                    // CTC stores the LOID right-aligned in a 24-byte field.
+                    // Both fixed-width credentials are NUL-padded on the left.
                     response.bytes(&fixed_width_right(&config.loid, 24));
-                    response.bytes(&fixed_width(&config.loid_password, 12));
+                    response.bytes(&fixed_width_right(&config.loid_password, 12));
                 } else {
                     response.be16(2);
                     response.u8(AUTH_TYPE_NAK);
@@ -291,7 +290,7 @@ impl CtcSession {
                     events: vec![format!("CTC authentication request type={auth_type}")],
                 })
             }
-            AUTH_SUCCESS => {
+            AUTH_SUCCESS if length == 0 => {
                 self.authentication = "accepted";
                 self.authentication_failure = None;
                 Ok(OrgOutcome {
@@ -299,20 +298,18 @@ impl CtcSession {
                     events: vec!["CTC authentication accepted".to_owned()],
                 })
             }
-            AUTH_FAILURE => {
+            AUTH_FAILURE if length == 1 && (1..=3).contains(&data[3]) => {
                 self.authentication = "rejected";
-                self.authentication_failure = data.get(3).copied();
+                self.authentication_failure = Some(data[3]);
                 Ok(OrgOutcome {
                     response: None,
                     events: vec![format!(
-                        "CTC authentication rejected reason={}",
-                        self.authentication_failure
-                            .map(|value| format!("0x{value:02x}"))
-                            .unwrap_or_else(|| "missing".to_owned())
+                        "CTC authentication rejected reason=0x{:02x}",
+                        data[3]
                     )],
                 })
             }
-            _ => Err("CTC authentication message has an invalid code or length"),
+            _ => Err("CTC authentication message has an invalid code, length, or value"),
         }
     }
 
@@ -409,9 +406,22 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let (value, consumed) = parse_variable_container(&data[offset..])?;
+            let (first_value, first_consumed) = parse_variable_container(&data[offset..])?;
+            let mut value = first_value.to_vec();
+            offset += first_consumed;
 
-            let result = self.set_value(branch, leaf, object, value);
+            // Consecutive VariableContainers with the same Branch/Leaf form one
+            // logical value. Reassemble before dispatching it to the attribute.
+            while offset + 3 <= data.len()
+                && data[offset] == branch
+                && u16::from_be_bytes([data[offset + 1], data[offset + 2]]) == leaf
+            {
+                let (segment, consumed) = parse_variable_container(&data[offset..])?;
+                value.extend_from_slice(segment);
+                offset += consumed;
+            }
+
+            let result = self.set_value(branch, leaf, object, &value);
             events.push(format_variable_event(
                 "SET",
                 object,
@@ -419,14 +429,13 @@ impl CtcSession {
                 leaf,
                 value.len(),
                 result,
-                Some(value),
+                Some(&value),
             ));
             if object.is_some() && !object_written {
                 encode_object(&mut response, object.expect("object was checked"));
                 object_written = true;
             }
             encode_result_tlv(&mut response, branch, leaf, result);
-            offset += consumed;
         }
         response.u8(0);
         Ok(VariableOutcome {
@@ -447,7 +456,7 @@ impl CtcSession {
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007 | 0x000c
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0041 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => Err(NO_RESOURCE),
             _ => Err(BAD_PARAMETERS),
@@ -462,7 +471,7 @@ impl CtcSession {
                 if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
-            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0042 | 0x0045)
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0041 | 0x0042 | 0x0045)
                 if object_is_port(object) => NO_RESOURCE,
             (EXTENDED_ATTRIBUTE, 0x0043 | 0x0044 | 0x0047) if object.is_none() => NO_RESOURCE,
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
