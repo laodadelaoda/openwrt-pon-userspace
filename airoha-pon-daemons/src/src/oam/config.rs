@@ -104,6 +104,12 @@ impl OamConfig {
                 "ctc_versions is empty",
             ));
         }
+        if self.ge_ports > 64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "ge_ports must not exceed the 64-port capability bitmap",
+            ));
+        }
         Ok(())
     }
 
@@ -243,6 +249,18 @@ mod tests {
         assert!(!oam.ctc_enabled());
         assert_eq!(oam.ctc_oui, OamConfig::default().ctc_oui);
         assert_eq!(oam.ctc_versions, OamConfig::default().ctc_versions);
+    }
+
+    #[test]
+    fn ge_port_count_must_fit_capability_bitmap() {
+        let config = PonConfig::parse(
+            "config oam 'line0_oam'\\n\\
+             \\toption line 'line0'\\n\\
+             \\toption ge_ports '65'\\n",
+        )
+        .unwrap();
+        let oam = OamConfig::from_section(config.linked_section("oam", "line0").unwrap());
+        assert!(oam.is_err());
     }
 
     #[test]
