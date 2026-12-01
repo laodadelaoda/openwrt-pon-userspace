@@ -52,6 +52,7 @@ The driver source was checked in `laodadelaoda/openwrt-pon-drivers`:
 - `airoha-xpon-diagnostics.c` obtains DDMI through `airoha_pon_frontend_get_diagnostics()` and exports the raw 8472 values in the `xpon` Generic Netlink `GET_STATUS` frontend group. The shared `airoha-ponctl` netlink module now exposes this raw status to the OAM daemon; the CLI's existing engineering-unit conversion remains unchanged.
 - `airoha-xpon-control.c` exposes a `data_path` sysfs control, but `airoha-xpon-ploam.c` applies that mapping only for XG-PON O5 GEM/T-CONT flows. It is not an EPON IPTV VLAN mapping API.
 - `airoha-xpon-epon.c` configures EPON through the LLID registration path (`airoha_eth_pon_configure_epon()`). No equivalent EPON VLAN/multicast flow replacement interface was found.
+- The OAM package Build/Prepare stages the shared `airoha-ponctl` source under a target-local sibling directory and rewrites only the build-tree path dependency; the source-tree Cargo manifest remains relative to the repository layout.
 - EPON FEC register definitions and counters are present for diagnostics, but no callable EPON FEC mode SET API is exposed. Therefore FEC SET remains fail-closed.
 
 ## Unit tests and validation
