@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use super::config::{fixed_width, fixed_width_right, OamConfig};
+use super::config::{fixed_width_right, OamConfig};
 use crate::wire::{Reader, Writer};
 
 const INFO_TYPE_ORGANIZATION_SPECIFIC: u8 = 0xfe;
@@ -775,6 +775,66 @@ mod tests {
             session.get_value(EXTENDED_ATTRIBUTE, LEAF_ONU_SN, None, &config),
             Err(NO_RESOURCE)
         );
+    }
+
+    #[test]
+    fn authentication_requires_exact_declared_length_and_valid_codes() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        assert!(session.handle_authentication(&[AUTH_REQUEST, 0x01, 0x01, AUTH_TYPE_LOID_PASSWORD], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_SUCCESS, 0, 1, 0], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 4], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 2, 0], &config).is_err());
+
+        let result = session.handle_authentication(
+            &[AUTH_REQUEST, 0, 1, AUTH_TYPE_LOID_PASSWORD],
+            &config,
+        ).expect("one-byte LOID/password request");
+        let response = result.response.expect("authentication response");
+        assert_eq!(&response[4..8], &[AUTH_RESPONSE, 0, 0x25, AUTH_TYPE_LOID_PASSWORD]);
+        assert_eq!(&response[8..32], &[0; 24]);
+        assert_eq!(&response[32..44], &[0; 12]);
+    }
+
+    #[test]
+    fn password_is_left_padded_and_multicast_vlan_attribute_is_recognized() {
+        let mut session = CtcSession::new();
+        let mut config = OamConfig::default();
+        config.loid = b"ABC".to_vec();
+        config.loid_password = b"PW".to_vec();
+
+        let result = session.handle_authentication(
+            &[AUTH_REQUEST, 0, 1, AUTH_TYPE_LOID_PASSWORD],
+            &config,
+        ).expect("valid authentication request");
+        let response = result.response.unwrap();
+        assert_eq!(&response[8..32], &[0; 21].iter().copied().chain(*b"ABC").collect::<Vec<_>>());
+        assert_eq!(&response[32..44], &[0; 10].iter().copied().chain(*b"PW").collect::<Vec<_>>());
+
+        assert_eq!(
+            session.set_value(
+                EXTENDED_ATTRIBUTE,
+                0x0041,
+                Some(Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x01000001, encoded_len: 8 }),
+                &[0, 47],
+            ),
+            NO_RESOURCE
+        );
+    }
+
+    #[test]
+    fn consecutive_same_leaf_set_segments_are_reassembled() {
+        let mut session = CtcSession::new();
+        let request = [
+            EXTENDED_ATTRIBUTE, 0, 0x22, 2, 0xaa, 0xbb,
+            EXTENDED_ATTRIBUTE, 0, 0x22, 3, 0xcc, 0xdd, 0xee,
+            0,
+        ];
+
+        let outcome = session.handle_set(&request).expect("two segments of one variable");
+        assert_eq!(outcome.events.len(), 1);
+        assert!(outcome.events[0].contains("length=5 result=0x86 value=aabbccddee"));
     }
 
     #[test]
