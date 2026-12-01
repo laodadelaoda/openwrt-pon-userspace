@@ -484,7 +484,7 @@ fn decode_optical_diagnostics(
         return None;
     }
     match frontend.get("calibration")? {
-        crate::status::Value::Text(state) if state == "ready" || state == "not-required" => {}
+        crate::status::Value::Text(state) if state == "ready" => {}
         _ => return None,
     }
 
