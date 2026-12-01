@@ -594,10 +594,13 @@ fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
         return false;
     }
     let action = value[0];
-    if action == 0x02 {
+    if allow_query {
+        if action != 0x03 {
+            return false;
+        }
+    } else if action == 0x02 {
         return value.len() == 1;
-    }
-    if action != 0x00 && action != 0x01 && !(allow_query && action == 0x03) {
+    } else if action != 0x00 && action != 0x01 {
         return false;
     }
     if value.len() < 3 {
