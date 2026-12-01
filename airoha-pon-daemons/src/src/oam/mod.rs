@@ -99,6 +99,7 @@ pub fn run_agent(
                 None
             }
             CODE_ORGANIZATION_SPECIFIC if config.ctc_enabled() => {
+                config.active_serial_number = active_serial_number(interface).ok().flatten();
                 config.active_optical_diagnostics =
                     airoha_ponctl::netlink::get_optical_diagnostics(parent_ifindex)
                         .ok()
