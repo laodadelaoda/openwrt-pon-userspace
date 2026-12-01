@@ -1053,6 +1053,8 @@ mod tests {
         assert!(!valid_u32_enum(&[0, 2], &[1, 2]));
 
         let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1, 0, 0, 0, 0]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 2]), NO_RESOURCE);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 2]), NO_RESOURCE);
