@@ -32,27 +32,38 @@ The following are grounded in the captured device events and the supplied standa
 | 0xc7/0x0005 | Table 10 marks OpticalTransceiverDiagnosis as required; Appendix B.1.10 defines a 10-byte value | Current NO_RESOURCE response needs review against actual DDMI availability and the standard response-code rules. Do not fabricate measurements. |
 | 0xc7/0x0046 | Table 10 identifies aFastLeaveAbility | ONU object; GET. Current BAD_PARAMETERS response needs review against the required capability response. |
 
-## Current implementation gaps
+## Implementation status on `ctc-oam-standard-audit`
 
-The current handler accepts only CTC extended attribute 0xc7/0x0021 for SET. GET rejects all branches except 0xc7. Consequently the standard 0x07/0x013a request cannot be serviced by the current dispatcher. Other attributes are not implemented.
+The parser and dispatcher have been revised as follows:
 
-The current SET parser special-cases 0xc9/0x0001, but there is no general action dispatcher for 0xc9 actions. Do not extend that special case to other action leaves without their normative encoding.
+- Extended SET variables, including 0xc9 Action variables, are parsed uniformly as Branch + Leaf + VariableWidth + Value. A zero VariableWidth encodes 128 octets. No action leaf is allowed to bypass its container boundary.
+- The object-instance TLV is accepted only as branch 0x37 with a four-byte index. Defined object types are Port (0x0001), LLID (0x0003), and PONIF (0x0004); ONU attributes use the no-instance form specified by 7.6.2. Port, LLID, and PONIF index ranges are checked before dispatch.
+- The current object scope is retained across consecutive variables and reset only when another valid object-instance TLV is encountered. Response encoding emits each object scope once and preserves per-variable results.
+- GET 0xc7/0x0001 returns only the active serial number read from the driver's `xpon/active_serial_number` sysfs attribute. It does not synthesize a serial from vendor ID and MAC.
+- GET 0xc7/0x0005 returns the ten raw SFF-8472 words only when the driver's xPON Generic Netlink frontend diagnostics report no error, a ready/not-required calibration state, and all five values within their 16-bit ranges. The byte order is Temperature, Voltage, TX Bias, TX Power, RX Power, each big-endian.
+- Other recognized attributes without a verified live source return 0x87. Static UCI defaults are not presented as live hardware state.
+- SET 0x07/0x013a validates the four-byte FEC enumeration (1–3), then returns 0x87 because the EPON driver has no callable FEC mode control. VLAN and multicast SETs likewise return 0x87 because there is no verified EPON VLAN/multicast programming API. No path returns 0x80 unless a real backend operation exists.
+- Unknown attributes and invalid object/enum/length values return the protocol's existing unsupported/bad-parameter response path (0x86).
 
-The current VLAN state stores only one object. The standard's object-scoping rules permit multiple object instances in one request; state and response handling must preserve object identity per operation. The existing VLAN GET always reports transparent mode rather than the stored configuration, so it is not a round-trip representation of the current SET state.
+## Linux and driver interface audit
 
-The `unsupported_requests` counter is incremented by the SET fallback path, but it does not distinguish unsupported attributes from malformed values or execution failures. Any metrics change should preserve compatibility of the existing status interface or be versioned.
+The driver source was checked in `laodadelaoda/openwrt-pon-drivers`:
 
-## Safe implementation order
+- `airoha-xpon-diagnostics.c` obtains DDMI through `airoha_pon_frontend_get_diagnostics()` and exports the raw 8472 values in the `xpon` Generic Netlink `GET_STATUS` frontend group. The shared `airoha-ponctl` netlink module now exposes this raw status to the OAM daemon; the CLI's existing engineering-unit conversion remains unchanged.
+- `airoha-xpon-control.c` exposes a `data_path` sysfs control, but `airoha-xpon-ploam.c` applies that mapping only for XG-PON O5 GEM/T-CONT flows. It is not an EPON IPTV VLAN mapping API.
+- `airoha-xpon-epon.c` configures EPON through the LLID registration path (`airoha_eth_pon_configure_epon()`). No equivalent EPON VLAN/multicast flow replacement interface was found.
+- EPON FEC register definitions and counters are present for diagnostics, but no callable EPON FEC mode SET API is exposed. Therefore FEC SET remains fail-closed.
 
-1. Implement a typed parser/dispatcher for all four branches and preserve object context per variable operation.
-2. Implement standard GET/SET response encoding and error mapping from clause 7.6.5.
-3. Add attributes only after Appendix B format, object scope, allowed operations, and device capability have been checked.
-4. For multicast attributes, connect successful management operations to the actual Linux/driver data path. A successful OAM SET alone is not proof of VLAN or multicast forwarding.
-5. Add unit tests for each wire encoding and invalid-length/value case. Run Rust tests and compile before any device deployment.
+## Unit tests and validation
 
-## Explicit non-claims
+The Rust tests now cover:
 
-- No claim that all 16 SET requests should succeed.
-- No claim that OAM multicast configuration currently programs VLAN 45/47 or IGMP hardware state.
-- No claim that the current AN7581 driver exposes an EPON multicast hardware-flow API.
-- No Rust tests, compilation, firmware build, or real-device validation are recorded by this audit.
+- Action VariableContainer alignment and following-variable boundaries.
+- Multiple variables within one object and transitions between Port and PONIF objects.
+- Object branch, width, object type, and instance-index ranges.
+- VariableWidth truncation and the zero-means-128 rule.
+- FEC four-byte length and enumeration values.
+- Active ONU serial number and ten-byte optical diagnosis encoding.
+- Rejection of missing/unready/out-of-range optical diagnostics.
+
+A focused GitHub Actions workflow runs tests for both `airoha-ponctl` and `airoha-pon-daemons`. A successful workflow run is required before merge. Source-level changes do not constitute a firmware build or real-device validation.
