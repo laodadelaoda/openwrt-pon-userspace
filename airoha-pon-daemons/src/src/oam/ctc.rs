@@ -1812,7 +1812,7 @@ mod tests {
 
     #[test]
     fn captured_firmware_and_chip_id_gets_use_existing_configuration() {
-        let session = CtcSession::new();
+        let mut session = CtcSession::new();
         let mut config = OamConfig::default();
         config.software_version = b"OpenWrt".to_vec();
         config.chipset_id = [0x00, 0x00, 0x75, 0x81, 0x00, 0x00, 0x00, 0x00];
