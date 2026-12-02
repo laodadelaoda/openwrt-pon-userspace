@@ -1481,19 +1481,39 @@ mod tests {
     }
 
     #[test]
-    fn port_loop_detect_validates_its_four_byte_state_not_vlan_data() {
+    fn port_loop_detect_uses_onu_scope_and_validates_four_byte_state() {
         let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 1]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 1]), BAD_PARAMETERS);
+
         let port = Some(Object {
             branch: OBJECT_BRANCH,
             leaf: OBJECT_LEAF_PORT,
             index: 0x01000001,
             encoded_len: 8,
         });
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 2]), BAD_PARAMETERS);
+    }
 
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 1]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 2]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 0]), BAD_PARAMETERS);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 1]), BAD_PARAMETERS);
+    #[test]
+    fn captured_multicast_and_group_limit_sets_use_onu_scope() {
+        let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[0x00]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[0x01]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, None, &[0xff]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, None, &[]), BAD_PARAMETERS);
+
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x01000001,
+            encoded_len: 8,
+        });
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, port, &[0x00]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, port, &[0xff]), BAD_PARAMETERS);
     }
 
     #[test]
