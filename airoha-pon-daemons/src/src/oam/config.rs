@@ -100,11 +100,15 @@ impl OamConfig {
                 "operator must be ieee or ctc",
             ));
         }
-        if self.ctc_enabled() && self.ctc_versions.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "ctc_versions is empty",
-            ));
+        if self.ctc_enabled() {
+            if self.ctc_versions.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "ctc_versions is empty",
+                ));
+            }
+            validate_ctc_credential(&self.loid, 24, "loid")?;
+            validate_ctc_credential(&self.loid_password, 12, "loid_password")?;
         }
         if self.ge_ports > 64 {
             return Err(io::Error::new(
@@ -130,6 +134,32 @@ impl OamConfig {
         serial[4..].copy_from_slice(&source_mac[2..]);
         serial
     }
+}
+
+fn validate_ctc_credential(value: &[u8], width: usize, key: &str) -> io::Result<()> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    if value.len() > width {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{key} exceeds the {width}-byte CTC field"),
+        ));
+    }
+    if !value.iter().all(u8::is_ascii) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{key} must contain ASCII characters"),
+        ));
+    }
+    let is_alphanumeric = |byte: u8| byte.is_ascii_alphanumeric();
+    if !is_alphanumeric(value[0]) || !is_alphanumeric(*value.last().expect("non-empty checked")) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{key} must begin and end with an ASCII letter or digit"),
+        ));
+    }
+    Ok(())
 }
 
 pub fn fixed_width(value: &[u8], width: usize) -> Vec<u8> {
@@ -263,6 +293,20 @@ mod tests {
         .unwrap();
         let oam = OamConfig::from_section(config.linked_section("oam", "line0").unwrap());
         assert!(oam.is_err());
+    }
+
+    #[test]
+    fn ctc_credentials_enforce_wire_width_ascii_and_edge_characters() {
+        assert!(validate_ctc_credential(b"subscriber01", 24, "loid").is_ok());
+        assert!(validate_ctc_credential(b"pass word", 12, "loid_password").is_ok());
+        assert!(validate_ctc_credential(b"", 24, "loid").is_ok());
+        assert!(validate_ctc_credential(&[b'A'; 24], 24, "loid").is_ok());
+        assert!(validate_ctc_credential(&[b'A'; 25], 24, "loid").is_err());
+        assert!(validate_ctc_credential(b" leading", 24, "loid").is_err());
+        assert!(validate_ctc_credential(b"trailing ", 24, "loid").is_err());
+        assert!(validate_ctc_credential(b"@start", 24, "loid").is_err());
+        assert!(validate_ctc_credential(b"end!", 24, "loid").is_err());
+        assert!(validate_ctc_credential(b"nonascii-\xff", 24, "loid").is_err());
     }
 
     #[test]

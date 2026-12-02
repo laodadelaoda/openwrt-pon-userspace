@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-use super::config::{fixed_width, fixed_width_right, OamConfig};
+use super::config::{fixed_width_right, OamConfig};
 use crate::wire::{Reader, Writer};
 
 const INFO_TYPE_ORGANIZATION_SPECIFIC: u8 = 0xfe;
@@ -62,6 +62,8 @@ pub struct Snapshot {
     pub vlan_object: Option<u32>,
     pub vlan_mode: Option<u8>,
     pub vlan_ids: Vec<u16>,
+    pub multicast_vlan_map: Vec<(u16, u16)>,
+    pub multicast_config_status: &'static str,
 }
 
 #[derive(Debug)]
@@ -83,6 +85,11 @@ pub struct CtcSession {
     get_requests: u64,
     set_requests: u64,
     unsupported_requests: u64,
+    vlan_object: Option<u32>,
+    vlan_ids: Vec<u16>,
+    vlan_mode: Option<u8>,
+    multicast_vlan_map: Vec<(u16, u16)>,
+    multicast_config_status: &'static str,
 }
 
 impl CtcSession {
@@ -95,6 +102,11 @@ impl CtcSession {
             get_requests: 0,
             set_requests: 0,
             unsupported_requests: 0,
+            vlan_object: None,
+            vlan_ids: Vec::new(),
+            vlan_mode: None,
+            multicast_vlan_map: Vec::new(),
+            multicast_config_status: "not-configured",
         }
     }
 
@@ -117,9 +129,20 @@ impl CtcSession {
         if tlv[2..5] != config.ctc_oui {
             return Ok(None);
         }
+        if tlv[5] > 1 {
+            return Err("CTC information TLV has an invalid extension-support value");
+        }
 
         let has_version_list = length > 7;
         if has_version_list {
+            if tlv[5] != 1 || tlv[6] != 0 {
+                return Err("CTC version list has an invalid support or version field");
+            }
+            for entry in tlv[7..length].chunks_exact(4) {
+                if entry[..3] != config.ctc_oui {
+                    return Err("CTC version list contains an unexpected OUI");
+                }
+            }
             self.state = DiscoveryState::Offered;
             self.selected_version = None;
             let mut response = Writer::with_capacity(7 + config.ctc_versions.len() * 4);
@@ -242,9 +265,11 @@ impl CtcSession {
             get_requests: self.get_requests,
             set_requests: self.set_requests,
             unsupported_requests: self.unsupported_requests,
-            vlan_object: None,
-            vlan_mode: None,
-            vlan_ids: Vec::new(),
+            vlan_object: self.vlan_object,
+            vlan_mode: self.vlan_mode,
+            vlan_ids: self.vlan_ids.clone(),
+            multicast_vlan_map: self.multicast_vlan_map.clone(),
+            multicast_config_status: self.multicast_config_status,
         }
     }
 
@@ -257,15 +282,14 @@ impl CtcSession {
             return Err("CTC authentication message is truncated");
         }
         let code = data[0];
-        let length = u16::from_be_bytes([data[1], data[2]]);
+        let length = u16::from_be_bytes([data[1], data[2]]) as usize;
+        if data.len() != 3 + length {
+            return Err("CTC authentication data length does not match the message");
+        }
 
         match code {
-            AUTH_REQUEST if length == 1 || length == 0x0101 => {
-                let auth_type = if length == 0x0101 {
-                    AUTH_TYPE_LOID_PASSWORD
-                } else {
-                    *data.get(3).ok_or("CTC authentication type is missing")?
-                };
+            AUTH_REQUEST if length == 1 => {
+                let auth_type = data[3];
                 self.authentication = "pending";
                 self.authentication_failure = None;
 
@@ -274,9 +298,9 @@ impl CtcSession {
                 if auth_type == AUTH_TYPE_LOID_PASSWORD {
                     response.be16(0x0025);
                     response.u8(AUTH_TYPE_LOID_PASSWORD);
-                    // CTC stores the LOID right-aligned in a 24-byte field.
+                    // Both fixed-width credentials are NUL-padded on the left.
                     response.bytes(&fixed_width_right(&config.loid, 24));
-                    response.bytes(&fixed_width(&config.loid_password, 12));
+                    response.bytes(&fixed_width_right(&config.loid_password, 12));
                 } else {
                     response.be16(2);
                     response.u8(AUTH_TYPE_NAK);
@@ -291,7 +315,7 @@ impl CtcSession {
                     events: vec![format!("CTC authentication request type={auth_type}")],
                 })
             }
-            AUTH_SUCCESS => {
+            AUTH_SUCCESS if length == 0 => {
                 self.authentication = "accepted";
                 self.authentication_failure = None;
                 Ok(OrgOutcome {
@@ -299,20 +323,18 @@ impl CtcSession {
                     events: vec!["CTC authentication accepted".to_owned()],
                 })
             }
-            AUTH_FAILURE => {
+            AUTH_FAILURE if length == 1 && (1..=3).contains(&data[3]) => {
                 self.authentication = "rejected";
-                self.authentication_failure = data.get(3).copied();
+                self.authentication_failure = Some(data[3]);
                 Ok(OrgOutcome {
                     response: None,
                     events: vec![format!(
-                        "CTC authentication rejected reason={}",
-                        self.authentication_failure
-                            .map(|value| format!("0x{value:02x}"))
-                            .unwrap_or_else(|| "missing".to_owned())
+                        "CTC authentication rejected reason=0x{:02x}",
+                        data[3]
                     )],
                 })
             }
-            _ => Err("CTC authentication message has an invalid code or length"),
+            _ => Err("CTC authentication message has an invalid code, length, or value"),
         }
     }
 
@@ -348,7 +370,30 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let value = self.get_value(branch, leaf, object, config);
+            let (query_value, consumed) = if branch == EXTENDED_ATTRIBUTE
+                && matches!(leaf, 0x0041 | 0x0044)
+            {
+                let (value, consumed) = parse_variable_container(&data[offset..])?;
+                (Some(value), consumed)
+            } else {
+                (None, 3)
+            };
+            let value = match (branch, leaf, object, query_value) {
+                (EXTENDED_ATTRIBUTE, 0x0041, Some(port), Some(value))
+                    if object_is_port(Some(port)) =>
+                {
+                    if value == [0x03] { Err(NO_RESOURCE) } else { Err(BAD_PARAMETERS) }
+                }
+                (EXTENDED_ATTRIBUTE, 0x0044, None, Some(value)) => {
+                    if valid_multicast_control_container(value, true) {
+                        Err(NO_RESOURCE)
+                    } else {
+                        Err(BAD_PARAMETERS)
+                    }
+                }
+                _ if query_value.is_some() => Err(BAD_PARAMETERS),
+                _ => self.get_value(branch, leaf, object, config),
+            };
             if object.is_some() && !object_written {
                 encode_object(&mut response, object.expect("object was checked"));
                 object_written = true;
@@ -373,7 +418,7 @@ impl CtcSession {
                     encode_result_tlv(&mut response, branch, leaf, code);
                 }
             }
-            offset += 3;
+            offset += consumed;
         }
         response.u8(0);
         Ok(VariableOutcome {
@@ -409,9 +454,22 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let (value, consumed) = parse_variable_container(&data[offset..])?;
+            let (first_value, first_consumed) = parse_variable_container(&data[offset..])?;
+            let mut value = first_value.to_vec();
+            offset += first_consumed;
 
-            let result = self.set_value(branch, leaf, object, value);
+            // Consecutive VariableContainers with the same Branch/Leaf form one
+            // logical value. Reassemble before dispatching it to the attribute.
+            while offset + 3 <= data.len()
+                && data[offset] == branch
+                && u16::from_be_bytes([data[offset + 1], data[offset + 2]]) == leaf
+            {
+                let (segment, consumed) = parse_variable_container(&data[offset..])?;
+                value.extend_from_slice(segment);
+                offset += consumed;
+            }
+
+            let result = self.set_value(branch, leaf, object, &value);
             events.push(format_variable_event(
                 "SET",
                 object,
@@ -419,14 +477,13 @@ impl CtcSession {
                 leaf,
                 value.len(),
                 result,
-                Some(value),
+                Some(&value),
             ));
             if object.is_some() && !object_written {
                 encode_object(&mut response, object.expect("object was checked"));
                 object_written = true;
             }
             encode_result_tlv(&mut response, branch, leaf, result);
-            offset += consumed;
         }
         response.u8(0);
         Ok(VariableOutcome {
@@ -447,7 +504,7 @@ impl CtcSession {
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007 | 0x000c
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0041 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => Err(NO_RESOURCE),
             _ => Err(BAD_PARAMETERS),
@@ -462,12 +519,71 @@ impl CtcSession {
                 if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
-            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017 | 0x0042 | 0x0045)
-                if object_is_port(object) => NO_RESOURCE,
-            (EXTENDED_ATTRIBUTE, 0x0043 | 0x0044 | 0x0047) if object.is_none() => NO_RESOURCE,
-            (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
-                if object_is_port(object) || object_is_ponif(object) => NO_RESOURCE,
-            (EXTENDED_ACTION, 0x0001 | 0x0048) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => NO_RESOURCE,
+            // CTC 0x0017 is PortLoopDetect, not a VLAN attribute.
+            // Its four-byte state is 0x00000001 (disabled) or 0x00000002 (enabled).
+            (EXTENDED_ATTRIBUTE, 0x0017) if object_is_port(object) => {
+                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
+            },
+            (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
+                if !valid_multicast_vlan_operation(value) { return BAD_PARAMETERS; }
+                let action = value[0];
+                let vlans = value[1..].chunks_exact(2)
+                    .map(|entry| u16::from_be_bytes([entry[0], entry[1]]));
+                match action {
+                    0x00 => self.vlan_ids.retain(|vlan| !vlans.clone().any(|item| item == *vlan)),
+                    0x01 => {
+                        for vlan in vlans {
+                            if !self.vlan_ids.contains(&vlan) { self.vlan_ids.push(vlan); }
+                        }
+                    }
+                    0x02 => self.vlan_ids.clear(),
+                    _ => return BAD_PARAMETERS,
+                }
+                self.vlan_object = object.map(|item| item.index);
+                self.multicast_config_status = "pending-backend";
+                NO_RESOURCE
+            }
+            (EXTENDED_ATTRIBUTE, 0x0044) if object.is_none() => {
+                if valid_multicast_control_container(value, false) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
+                if !valid_multicast_tag_operation(value) { return BAD_PARAMETERS; }
+                self.vlan_object = object.map(|item| item.index);
+                self.vlan_mode = Some(value[0]);
+                self.multicast_vlan_map.clear();
+                if value[0] == 0x02 {
+                    self.multicast_vlan_map.extend(value[2..].chunks_exact(4).map(|entry| (
+                        u16::from_be_bytes([entry[0], entry[1]]),
+                        u16::from_be_bytes([entry[2], entry[3]]),
+                    )));
+                }
+                self.multicast_config_status = "pending-backend";
+                NO_RESOURCE
+            }
+            (EXTENDED_ATTRIBUTE, 0x0045) if object_is_port(object) => {
+                if value.len() == 1 { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
+                if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0046) if object.is_none() => {
+                if valid_fast_leave_ability(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => {
+                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
+            (EXTENDED_ATTRIBUTE, 0x00b1)
+                if object_is_port(object) || object_is_ponif(object) => {
+                    if valid_performance_monitoring_status(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+                }
+            // Current/history performance counters are read-only data, not SET configuration.
+            (EXTENDED_ATTRIBUTE, 0x00b2 | 0x00b3)
+                if object_is_port(object) || object_is_ponif(object) => BAD_PARAMETERS,
+            (EXTENDED_ACTION, 0x0001) if object.is_none() => NO_RESOURCE,
+            (EXTENDED_ACTION, 0x0048) if object.is_none() => {
+                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
             _ => { self.unsupported_requests += 1; BAD_PARAMETERS }
         }
     }
@@ -479,6 +595,132 @@ fn with_org_header(oui: [u8; 3], opcode: u8, data: Vec<u8>) -> Vec<u8> {
     payload.u8(opcode);
     payload.bytes(&data);
     payload.into_vec()
+}
+
+fn valid_vlan_id(value: &[u8]) -> bool {
+    if value.len() != 2 {
+        return false;
+    }
+    let vlan = u16::from_be_bytes([value[0], value[1]]);
+    (1..=4094).contains(&vlan)
+}
+
+fn valid_multicast_vlan_operation(value: &[u8]) -> bool {
+    let Some(action) = value.first().copied() else {
+        return false;
+    };
+    match action {
+        // Delete or add one or more VLAN IDs.
+        0x00 | 0x01 => {
+            if value.len() < 3 || (value.len() - 1) % 2 != 0 {
+                return false;
+            }
+            let count = (value.len() - 1) / 2;
+            count <= 4 && value[1..].chunks_exact(2).all(valid_vlan_id)
+        }
+        // Clear all multicast VLANs on this port.
+        0x02 => value.len() == 1,
+        // Listing is a GET operation, not a SET operation.
+        _ => false,
+    }
+}
+
+fn valid_multicast_tag_operation(value: &[u8]) -> bool {
+    let Some(tag_mode) = value.first().copied() else {
+        return false;
+    };
+    match tag_mode {
+        // Preserve the existing VLAN tag behavior or strip the tag.
+        0x00 | 0x01 => value.len() == 1,
+        // Explicit multicast VLAN to IPTV user VLAN mappings.
+        0x02 => {
+            if value.len() < 2 {
+                return false;
+            }
+            let count = value[1] as usize;
+            count <= 8
+                && value.len() == 2 + count * 4
+                && value[2..].chunks_exact(4).all(|entry| {
+                    valid_vlan_id(&entry[..2]) && valid_vlan_id(&entry[2..])
+                })
+        }
+        _ => false,
+    }
+}
+
+fn valid_u32_enum(value: &[u8], allowed: &[u32]) -> bool {
+    if value.len() != 4 {
+        return false;
+    }
+    let raw = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
+    allowed.contains(&raw)
+}
+
+fn valid_performance_monitoring_status(value: &[u8]) -> bool {
+    if value.len() != 6 {
+        return false;
+    }
+    let status = u16::from_be_bytes([value[0], value[1]]);
+    let period = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
+    matches!(status, 0x0001 | 0x0002) && period >= 900
+}
+
+fn valid_fast_leave_ability(value: &[u8]) -> bool {
+    if value.len() < 4 {
+        return false;
+    }
+    let count = u32::from_be_bytes([value[0], value[1], value[2], value[3]]) as usize;
+    if count > 6 || value.len() != 4 + count * 4 {
+        return false;
+    }
+    value[4..].chunks_exact(4).all(|entry| {
+        let mode = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]);
+        matches!(mode, 0x00 | 0x01 | 0x02 | 0x03 | 0x10 | 0x11)
+    })
+}
+
+fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let action = value[0];
+    if allow_query {
+        if action != 0x03 {
+            return false;
+        }
+    } else if action == 0x02 {
+        return value.len() == 1;
+    } else if action != 0x00 && action != 0x01 {
+        return false;
+    }
+    if value.len() < 3 {
+        return false;
+    }
+    let control_type = value[1];
+    let count = value[2] as usize;
+    let entry_size = match control_type {
+        0x00 | 0x01 | 0x03 => 10,
+        0x02 => 12,
+        0x04 => 20,
+        0x05 => 24,
+        _ => return false,
+    };
+    if value.len() != 3 + count * entry_size {
+        return false;
+    }
+    if action != 0x03 && count == 0 {
+        return false;
+    }
+
+    value[3..].chunks_exact(entry_size).all(|entry| {
+        match control_type {
+            0x00 => entry[2..4] == [0, 0],
+            0x01 | 0x04 => valid_vlan_id(&entry[2..4]),
+            0x03 => valid_vlan_id(&entry[2..4]) && entry[4..6] == [0, 0],
+            0x02 | 0x05 => true,
+            _ => false,
+        }
+    })
 }
 
 fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str> {
@@ -603,6 +845,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ctc_version_negotiation_selects_a_locally_supported_advertised_version() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+        let offer = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 15,
+            0x11, 0x11, 0x11, 1, 0,
+            0x11, 0x11, 0x11, 0x21,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+
+        let response = session.handle_information_tlv(&offer, &config)
+            .expect("valid CTC version offer")
+            .expect("CTC response");
+        assert_eq!(response[5], 1);
+        assert_eq!(response[6], 0);
+        assert_eq!(session.snapshot().discovery_state, "version-offered");
+
+        let selection = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 7,
+            0x11, 0x11, 0x11, 1, 0x30,
+        ];
+        session.handle_information_tlv(&selection, &config)
+            .expect("valid CTC version selection");
+        assert_eq!(session.snapshot().discovery_state, "operational");
+        assert_eq!(session.snapshot().selected_version, Some(0x30));
+    }
+
+    #[test]
+    fn ctc_version_list_requires_matching_oui_and_valid_header_fields() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        let invalid_support = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
+            0x11, 0x11, 0x11, 2, 0,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+        assert!(session.handle_information_tlv(&invalid_support, &config).is_err());
+
+        let invalid_list_version = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
+            0x11, 0x11, 0x11, 1, 0x30,
+            0x11, 0x11, 0x11, 0x30,
+        ];
+        assert!(session.handle_information_tlv(&invalid_list_version, &config).is_err());
+
+        let invalid_entry_oui = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
+            0x11, 0x11, 0x11, 1, 0,
+            0x22, 0x22, 0x22, 0x30,
+        ];
+        assert!(session.handle_information_tlv(&invalid_entry_oui, &config).is_err());
+    }
+
+    #[test]
     fn ignores_foreign_oui_without_disturbing_ctc_discovery() {
         let mut session = CtcSession::new();
         let config = OamConfig::default();
@@ -645,6 +942,46 @@ mod tests {
         assert!(outcome.events[0].contains("result=0x87"));
         assert_eq!(session.snapshot().vlan_object, None);
         assert_eq!(session.snapshot().vlan_mode, None);
+        assert!(session.snapshot().vlan_ids.is_empty());
+    }
+
+    #[test]
+    fn valid_multicast_vlan_and_tag_operations_are_retained_as_pending_intent() {
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x0100_0001,
+            encoded_len: 8,
+        });
+
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0041, port, &[0x01, 0x00, 0x2f]),
+            NO_RESOURCE
+        );
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.vlan_object, Some(0x0100_0001));
+        assert_eq!(snapshot.vlan_ids, vec![47]);
+        assert_eq!(snapshot.multicast_config_status, "pending-backend");
+
+        assert_eq!(
+            session.set_value(
+                EXTENDED_ATTRIBUTE,
+                0x0042,
+                port,
+                &[0x02, 0x01, 0x00, 0x2f, 0x00, 0x2d],
+            ),
+            NO_RESOURCE
+        );
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.vlan_mode, Some(0x02));
+        assert_eq!(snapshot.multicast_vlan_map, vec![(47, 45)]);
+        assert_eq!(snapshot.multicast_config_status, "pending-backend");
+
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0041, port, &[0x00, 0x00, 0x2f]),
+            NO_RESOURCE
+        );
         assert!(session.snapshot().vlan_ids.is_empty());
     }
 
@@ -706,18 +1043,18 @@ mod tests {
     }
 
     #[test]
-    fn multiple_variables_remain_in_the_same_object_scope() {
+    fn consecutive_same_leaf_containers_are_one_segmented_variable_in_object_scope() {
         let mut session = CtcSession::new();
         let request = [
             OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1,
-            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
-            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0xaa,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0xbb,
             0,
         ];
-        let outcome = session.handle_set(&request).expect("two variables in one object");
-        assert_eq!(outcome.events.len(), 2);
-        assert!(outcome.events.iter().all(|event|
-            event.contains("object=0x37:0x0001:0x01000001")));
+        let outcome = session.handle_set(&request).expect("segmented variable in object scope");
+        assert_eq!(outcome.events.len(), 1);
+        assert!(outcome.events[0].contains("object=0x37:0x0001:0x01000001"));
+        assert!(outcome.events[0].contains("length=2 result=0x87 value=aabb"));
         assert_eq!(
             outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH).count(),
             1
@@ -765,6 +1102,213 @@ mod tests {
         assert_eq!(
             session.get_value(EXTENDED_ATTRIBUTE, LEAF_ONU_SN, None, &config),
             Err(NO_RESOURCE)
+        );
+    }
+
+    #[test]
+    fn authentication_requires_exact_declared_length_and_valid_codes() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        assert!(session.handle_authentication(&[AUTH_REQUEST, 0x01, 0x01, AUTH_TYPE_LOID_PASSWORD], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_SUCCESS, 0, 1, 0], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 4], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 2, 0], &config).is_err());
+
+        let result = session.handle_authentication(
+            &[AUTH_REQUEST, 0, 1, AUTH_TYPE_LOID_PASSWORD],
+            &config,
+        ).expect("one-byte LOID/password request");
+        let response = result.response.expect("authentication response");
+        assert_eq!(&response[4..8], &[AUTH_RESPONSE, 0, 0x25, AUTH_TYPE_LOID_PASSWORD]);
+        assert_eq!(&response[8..32], &[0; 24]);
+        assert_eq!(&response[32..44], &[0; 12]);
+    }
+
+    #[test]
+    fn multicast_vlan_operations_validate_action_and_vlan_list() {
+        assert!(valid_multicast_vlan_operation(&[0x00, 0, 45]));
+        assert!(valid_multicast_vlan_operation(&[0x01, 0, 47, 0, 48]));
+        assert!(valid_multicast_vlan_operation(&[0x02]));
+        assert!(!valid_multicast_vlan_operation(&[]));
+        assert!(!valid_multicast_vlan_operation(&[0x00]));
+        assert!(!valid_multicast_vlan_operation(&[0x01, 0, 0]));
+        assert!(!valid_multicast_vlan_operation(&[0x03]));
+        assert!(!valid_multicast_vlan_operation(&[0x01, 0x0f, 0xff]));
+        assert!(!valid_multicast_vlan_operation(&[0x01, 0, 45, 0, 46, 0, 47, 0, 48, 0, 49]));
+    }
+
+    #[test]
+    fn fast_leave_attributes_and_action_validate_standard_enums() {
+        assert!(valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0]));
+        assert!(valid_fast_leave_ability(&[0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 3]));
+        assert!(valid_fast_leave_ability(&[0, 0, 0, 0]));
+        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1]));
+        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 4]));
+        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]));
+
+        assert!(valid_u32_enum(&[0, 0, 0, 1], &[1, 2]));
+        assert!(valid_u32_enum(&[0, 0, 0, 2], &[1, 2]));
+        assert!(!valid_u32_enum(&[0, 0, 0, 3], &[1, 2]));
+        assert!(!valid_u32_enum(&[0, 2], &[1, 2]));
+
+        let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1, 0, 0, 0, 0]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
+    }
+
+    #[test]
+    fn multicast_control_get_query_consumes_its_variable_container() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+        let get_control = [EXTENDED_ATTRIBUTE, 0, 0x44, 3, 0x03, 0x01, 0x00, 0];
+        let result = session.handle_get(&get_control, &config, [0; 6])
+            .expect("valid multicast-control GET query");
+        assert_eq!(result.events.len(), 1);
+        assert!(result.events[0].contains("leaf=0x0044 length=0 result=0x87"));
+
+        let invalid_action = [EXTENDED_ATTRIBUTE, 0, 0x44, 1, 0x02, 0];
+        let result = session.handle_get(&invalid_action, &config, [0; 6])
+            .expect("well-formed container with invalid GET action");
+        assert!(result.events[0].contains("result=0x86"));
+    }
+
+    #[test]
+    fn multicast_control_set_actions_are_validated_before_backend_check() {
+        let mut session = CtcSession::new();
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x02]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x03, 0x01, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x01, 0x01, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0044, None, &[0x01, 0x06, 1]), BAD_PARAMETERS);
+    }
+
+    #[test]
+    fn multicast_control_validates_action_type_count_and_entry_layout() {
+        let mac_entry = [0, 1, 0, 47, 0x01, 0x00, 0x5e, 0, 0, 1];
+        let mut add = vec![0x01, 0x01, 0x01];
+        add.extend_from_slice(&mac_entry);
+        assert!(valid_multicast_control_container(&add, false));
+        assert!(!valid_multicast_control_container(&add, true));
+
+        assert!(valid_multicast_control_container(&[0x02], false));
+        assert!(!valid_multicast_control_container(&[0x02, 0], false));
+        assert!(!valid_multicast_control_container(&[0x01, 0x01, 0], false));
+        assert!(!valid_multicast_control_container(&[0x01, 0x06, 1], false));
+
+        let mut query = vec![0x03, 0x01, 0x00];
+        assert!(valid_multicast_control_container(&query, true));
+        assert!(!valid_multicast_control_container(&query, false));
+        query[0] = 0x00;
+        assert!(!valid_multicast_control_container(&query, false));
+    }
+
+    #[test]
+    fn multicast_tag_operation_validates_fixed_and_mapping_formats() {
+        assert!(valid_multicast_tag_operation(&[0x00]));
+        assert!(valid_multicast_tag_operation(&[0x01]));
+        assert!(valid_multicast_tag_operation(&[0x02, 1, 0, 47, 0, 45]));
+        assert!(valid_multicast_tag_operation(&[0x02, 0]));
+        assert!(!valid_multicast_tag_operation(&[]));
+        assert!(!valid_multicast_tag_operation(&[0x00, 1]));
+        assert!(!valid_multicast_tag_operation(&[0x02, 1, 0, 47]));
+        assert!(!valid_multicast_tag_operation(&[0x02, 1, 0x0f, 0xff, 0, 45]));
+        assert!(!valid_multicast_tag_operation(&[0x02, 9]));
+    }
+
+    #[test]
+    fn password_is_left_padded_and_multicast_vlan_attribute_is_recognized() {
+        let mut session = CtcSession::new();
+        let mut config = OamConfig::default();
+        config.loid = b"ABC".to_vec();
+        config.loid_password = b"PW".to_vec();
+
+        let result = session.handle_authentication(
+            &[AUTH_REQUEST, 0, 1, AUTH_TYPE_LOID_PASSWORD],
+            &config,
+        ).expect("valid authentication request");
+        let response = result.response.unwrap();
+        assert_eq!(&response[8..29], &[0; 21]);
+        assert_eq!(&response[29..32], b"ABC");
+        assert_eq!(&response[32..42], &[0; 10]);
+        assert_eq!(&response[42..44], b"PW");
+
+        assert_eq!(
+            session.set_value(
+                EXTENDED_ATTRIBUTE,
+                0x0041,
+                Some(Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x01000001, encoded_len: 8 }),
+                &[0x01, 0, 47],
+            ),
+            NO_RESOURCE
+        );
+    }
+
+    #[test]
+    fn consecutive_same_leaf_set_segments_are_reassembled() {
+        let mut session = CtcSession::new();
+        let request = [
+            EXTENDED_ATTRIBUTE, 0, 0x22, 2, 0xaa, 0xbb,
+            EXTENDED_ATTRIBUTE, 0, 0x22, 3, 0xcc, 0xdd, 0xee,
+            0,
+        ];
+
+        let outcome = session.handle_set(&request).expect("two segments of one variable");
+        assert_eq!(outcome.events.len(), 1);
+        assert!(outcome.events[0].contains("length=5 result=0x86 value=aabbccddee"));
+    }
+
+    #[test]
+    fn port_loop_detect_validates_its_four_byte_state_not_vlan_data() {
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x01000001,
+            encoded_len: 8,
+        });
+
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 1]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 1]), BAD_PARAMETERS);
+    }
+
+    #[test]
+    fn performance_monitoring_status_validates_wire_width_state_and_period() {
+        assert!(valid_performance_monitoring_status(&[0x00, 0x01, 0x00, 0x00, 0x03, 0x84]));
+        assert!(valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x07, 0x08]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x00, 0x00, 0x00, 0x03, 0x84]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x03, 0x00, 0x00, 0x03, 0x84]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x03, 0x83]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x03]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x03, 0x84, 0x00]));
+
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x01000001,
+            encoded_len: 8,
+        });
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, port, &[0x00, 0x02, 0x00, 0x00, 0x03, 0x84]),
+            NO_RESOURCE
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, port, &[0x00, 0x03, 0x00, 0x00, 0x03, 0x84]),
+            BAD_PARAMETERS
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, port, &[0; 128]),
+            BAD_PARAMETERS
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, port, &[0; 128]),
+            BAD_PARAMETERS
         );
     }
 

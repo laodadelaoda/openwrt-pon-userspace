@@ -199,6 +199,10 @@ fn status_json(inner: &Inner) -> String {
         .map(u16::to_string)
         .collect::<Vec<_>>()
         .join(",");
+    let multicast_vlan_map = inner.ctc.multicast_vlan_map.iter()
+        .map(|(multicast, user)| format!("[{},{}]", multicast, user))
+        .collect::<Vec<_>>()
+        .join(",");
 
     format!(
         concat!(
@@ -211,7 +215,8 @@ fn status_json(inner: &Inner) -> String {
             "\"authentication_status\":{},\"authentication_failure\":{},",
             "\"ctc_get_requests\":{},\"ctc_set_requests\":{},",
             "\"ctc_unsupported_requests\":{},\"vlan_object\":{},\"vlan_mode\":{},",
-            "\"vlan_ids\":[{}],\"event_sequence\":{}}}"
+            "\"vlan_ids\":[{}],\"multicast_vlan_map\":[{}],",
+            "\"multicast_config_status\":{},\"event_sequence\":{}}}"
         ),
         CONTROL_PROTOCOL_VERSION,
         json_string(&inner.interface),
@@ -236,6 +241,8 @@ fn status_json(inner: &Inner) -> String {
         vlan_object,
         vlan_mode,
         vlan_ids,
+        multicast_vlan_map,
+        json_string(inner.ctc.multicast_config_status),
         inner.event_sequence,
     )
 }
