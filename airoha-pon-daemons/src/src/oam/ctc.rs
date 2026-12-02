@@ -520,7 +520,9 @@ impl CtcSession {
                 Ok(config.chipset_id.to_vec()),
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => Err(NO_RESOURCE),
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0004 | 0x0007
+            (EXTENDED_ATTRIBUTE, 0x0007) if object.is_none() =>
+                onu_capabilities_2_response(None),
+            (EXTENDED_ATTRIBUTE, 0x0004
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => Err(NO_RESOURCE),
@@ -829,6 +831,14 @@ fn valid_vlan_configuration(value: &[u8]) -> bool {
         }
         0x04 => value.len() >= 5 && (value.len() - 5) % 4 == 0,
         _ => false,
+    }
+}
+
+fn onu_capabilities_2_response(value: Option<&[u8]>) -> Result<Vec<u8>, u8> {
+    match value {
+        Some(value) if valid_onu_capabilities_2(value) => Ok(value.to_vec()),
+        // No trustworthy runtime capability source is currently wired into OamConfig.
+        _ => Err(NO_RESOURCE),
     }
 }
 
@@ -1849,6 +1859,9 @@ mod tests {
         let captured = [0x0f, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1];
         assert!(!valid_onu_capabilities_2(&captured));
         assert!(!valid_onu_capabilities_2(&valid[..15]));
+        assert_eq!(onu_capabilities_2_response(None), Err(NO_RESOURCE));
+        assert_eq!(onu_capabilities_2_response(Some(&captured)), Err(NO_RESOURCE));
+        assert_eq!(onu_capabilities_2_response(Some(&valid)), Ok(valid.to_vec()));
     }
 
     #[test]
@@ -1875,6 +1888,15 @@ mod tests {
             encoded_len: 8,
         });
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x00]), RESULT_OK);
+        let request = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+            EXTENDED_ATTRIBUTE, 0, LEAF_VLAN as u8, 1, 0x00, 0,
+        ];
+        let response = session.handle_set(&request).expect("captured transparent VLAN SET");
+        assert_eq!(response.response, [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+            EXTENDED_ATTRIBUTE, 0, LEAF_VLAN as u8, RESULT_OK, 0,
+        ]);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x01]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x01, 0, 0, 0, 1]), NO_RESOURCE);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x05]), BAD_PARAMETERS);
