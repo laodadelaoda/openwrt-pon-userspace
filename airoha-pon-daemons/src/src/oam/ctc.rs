@@ -62,6 +62,8 @@ pub struct Snapshot {
     pub vlan_object: Option<u32>,
     pub vlan_mode: Option<u8>,
     pub vlan_ids: Vec<u16>,
+    pub multicast_vlan_map: Vec<(u16, u16)>,
+    pub multicast_config_status: &'static str,
 }
 
 #[derive(Debug)]
@@ -83,6 +85,11 @@ pub struct CtcSession {
     get_requests: u64,
     set_requests: u64,
     unsupported_requests: u64,
+    vlan_object: Option<u32>,
+    vlan_ids: Vec<u16>,
+    vlan_mode: Option<u8>,
+    multicast_vlan_map: Vec<(u16, u16)>,
+    multicast_config_status: &'static str,
 }
 
 impl CtcSession {
@@ -95,6 +102,11 @@ impl CtcSession {
             get_requests: 0,
             set_requests: 0,
             unsupported_requests: 0,
+            vlan_object: None,
+            vlan_ids: Vec::new(),
+            vlan_mode: None,
+            multicast_vlan_map: Vec::new(),
+            multicast_config_status: "not-configured",
         }
     }
 
@@ -253,9 +265,11 @@ impl CtcSession {
             get_requests: self.get_requests,
             set_requests: self.set_requests,
             unsupported_requests: self.unsupported_requests,
-            vlan_object: None,
-            vlan_mode: None,
-            vlan_ids: Vec::new(),
+            vlan_object: self.vlan_object,
+            vlan_mode: self.vlan_mode,
+            vlan_ids: self.vlan_ids.clone(),
+            multicast_vlan_map: self.multicast_vlan_map.clone(),
+            multicast_config_status: self.multicast_config_status,
         }
     }
 
@@ -512,13 +526,40 @@ impl CtcSession {
                 if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
             },
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
-                if valid_multicast_vlan_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+                if !valid_multicast_vlan_operation(value) { return BAD_PARAMETERS; }
+                let action = value[0];
+                let vlans = value[1..].chunks_exact(2)
+                    .map(|entry| u16::from_be_bytes([entry[0], entry[1]]));
+                match action {
+                    0x00 => self.vlan_ids.retain(|vlan| !vlans.clone().any(|item| item == *vlan)),
+                    0x01 => {
+                        for vlan in vlans {
+                            if !self.vlan_ids.contains(&vlan) { self.vlan_ids.push(vlan); }
+                        }
+                    }
+                    0x02 => self.vlan_ids.clear(),
+                    _ => return BAD_PARAMETERS,
+                }
+                self.vlan_object = object.map(|item| item.index);
+                self.multicast_config_status = "pending-backend";
+                NO_RESOURCE
             }
             (EXTENDED_ATTRIBUTE, 0x0044) if object.is_none() => {
                 if valid_multicast_control_container(value, false) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
-                if valid_multicast_tag_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+                if !valid_multicast_tag_operation(value) { return BAD_PARAMETERS; }
+                self.vlan_object = object.map(|item| item.index);
+                self.vlan_mode = Some(value[0]);
+                self.multicast_vlan_map.clear();
+                if value[0] == 0x02 {
+                    self.multicast_vlan_map.extend(value[2..].chunks_exact(4).map(|entry| (
+                        u16::from_be_bytes([entry[0], entry[1]]),
+                        u16::from_be_bytes([entry[2], entry[3]]),
+                    )));
+                }
+                self.multicast_config_status = "pending-backend";
+                NO_RESOURCE
             }
             (EXTENDED_ATTRIBUTE, 0x0045) if object_is_port(object) => {
                 if value.len() == 1 { NO_RESOURCE } else { BAD_PARAMETERS }
