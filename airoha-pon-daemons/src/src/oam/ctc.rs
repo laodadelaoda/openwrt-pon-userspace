@@ -441,7 +441,6 @@ impl CtcSession {
                         }
                     }
                 }
-                object_written = true;
             } else {
                 let value = get_value(object);
                 if object.is_some() && !object_written {
