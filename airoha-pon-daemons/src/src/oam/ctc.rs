@@ -1000,7 +1000,7 @@ mod tests {
             session.set_value(
                 EXTENDED_ATTRIBUTE,
                 0x0042,
-                None,
+                port,
                 &[0x02, 0x01, 0x00, 0x2f, 0x00, 0x2d],
             ),
             NO_RESOURCE
