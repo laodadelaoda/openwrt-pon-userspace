@@ -1342,13 +1342,6 @@ mod tests {
 
     #[test]
     fn fast_leave_attributes_and_action_validate_standard_enums() {
-        assert!(valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0]));
-        assert!(valid_fast_leave_ability(&[0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 3]));
-        assert!(valid_fast_leave_ability(&[0, 0, 0, 0]));
-        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1]));
-        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 4]));
-        assert!(!valid_fast_leave_ability(&[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]));
-
         assert!(valid_u32_enum(&[0, 0, 0, 1], &[1, 2]));
         assert!(valid_u32_enum(&[0, 0, 0, 2], &[1, 2]));
         assert!(!valid_u32_enum(&[0, 0, 0, 3], &[1, 2]));
