@@ -677,10 +677,9 @@ fn valid_alarm_admin_state(value: &[u8]) -> bool {
     }
     let alarm_id = u16::from_be_bytes([value[0], value[1]]);
     let alarm_config = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
-    // This handler is for ONU-scoped alarms, which carry no object-index TLV.
-    // PONIF-scoped AlarmIDs require a PONIF instance and are outside the
-    // captured requests handled by this branch.
-    matches!(alarm_id, 0x0001..=0x000d)
+    // Table 31 defines ONU-scoped IDs 0x0001..0x0007 and 0x0009..0x000d.
+    // ID 0x0008 is reserved. PONIF-scoped IDs require a PONIF instance TLV.
+    matches!(alarm_id, 0x0001..=0x0007 | 0x0009..=0x000d)
         && matches!(alarm_config, 0x0000_0001 | 0x0000_0002)
 }
 
