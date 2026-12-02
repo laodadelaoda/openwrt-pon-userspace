@@ -932,6 +932,46 @@ mod tests {
     }
 
     #[test]
+    fn valid_multicast_vlan_and_tag_operations_are_retained_as_pending_intent() {
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x0100_0001,
+            encoded_len: 8,
+        });
+
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0041, port, &[0x01, 0x00, 0x2f]),
+            NO_RESOURCE
+        );
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.vlan_object, Some(0x0100_0001));
+        assert_eq!(snapshot.vlan_ids, vec![47]);
+        assert_eq!(snapshot.multicast_config_status, "pending-backend");
+
+        assert_eq!(
+            session.set_value(
+                EXTENDED_ATTRIBUTE,
+                0x0042,
+                port,
+                &[0x02, 0x01, 0x00, 0x2f, 0x00, 0x2d],
+            ),
+            NO_RESOURCE
+        );
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.vlan_mode, Some(0x02));
+        assert_eq!(snapshot.multicast_vlan_map, vec![(47, 45)]);
+        assert_eq!(snapshot.multicast_config_status, "pending-backend");
+
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0041, port, &[0x00, 0x00, 0x2f]),
+            NO_RESOURCE
+        );
+        assert!(session.snapshot().vlan_ids.is_empty());
+    }
+
+    #[test]
     fn action_container_length_does_not_shift_following_variable() {
         let mut session = CtcSession::new();
         let request = [EXTENDED_ACTION, 0, 1, 4, 0xde, 0xad, 0xbe, 0xef, OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
