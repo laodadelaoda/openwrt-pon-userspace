@@ -1782,8 +1782,12 @@ mod tests {
             BAD_PARAMETERS
         );
         assert_eq!(
-            session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, port, &[0; 128]),
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, port, &[0; 296]),
             NO_RESOURCE
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, port, &[0; 128]),
+            BAD_PARAMETERS
         );
         assert_eq!(
             session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, port, &[0; 128]),
