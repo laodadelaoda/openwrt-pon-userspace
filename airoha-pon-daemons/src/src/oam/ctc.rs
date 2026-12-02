@@ -582,9 +582,6 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
                 if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, 0x0046) if object.is_none() => {
-                if valid_fast_leave_ability(value) { NO_RESOURCE } else { BAD_PARAMETERS }
-            }
             (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => {
                 if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
@@ -1372,7 +1369,8 @@ mod tests {
         assert!(!valid_u32_enum(&[0, 2], &[1, 2]));
 
         let mut session = CtcSession::new();
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1, 0, 0, 0, 0]), NO_RESOURCE);
+        // aFastLeaveAbility is an ONU capability queried by GET, not a SET attribute.
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1, 0, 0, 0, 0]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 2]), NO_RESOURCE);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
