@@ -583,7 +583,7 @@ impl CtcSession {
                 if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             // aFastLeaveAdminState is a read-only ONU attribute (Table 10).
-            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => BAD_PARAMETERS
+            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => BAD_PARAMETERS,
             (EXTENDED_ATTRIBUTE, 0x00b1)
                 if object_is_port(object) || object_is_ponif(object) => {
                     if valid_performance_monitoring_status(value) { NO_RESOURCE } else { BAD_PARAMETERS }
