@@ -1167,6 +1167,22 @@ mod tests {
     }
 
     #[test]
+    fn port_loop_detect_validates_its_four_byte_state_not_vlan_data() {
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x01000001,
+            encoded_len: 8,
+        });
+
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 1]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 1]), BAD_PARAMETERS);
+    }
+
+    #[test]
     fn unsupported_set_records_the_exact_leaf_and_result() {
         let mut session = CtcSession::new();
         let request = [EXTENDED_ATTRIBUTE, 0x00, 0x22, 0x01, 0x00, 0x00];
