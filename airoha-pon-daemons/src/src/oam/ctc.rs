@@ -1457,6 +1457,32 @@ mod tests {
     }
 
     #[test]
+    fn port_scoped_attributes_get_requires_and_echoes_each_port_instance() {
+        let session = CtcSession::new();
+        let port = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+        ];
+        for leaf in [0x0017u16, 0x0042, 0x0045] {
+            let request = [
+                port.as_slice(),
+                &[EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8],
+                &[0],
+            ].concat();
+            let expected = [
+                port.as_slice(),
+                &[EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, NO_RESOURCE],
+                &[0],
+            ].concat();
+            let response = session.handle_get(&request, &OamConfig::default(), [0; 6]).unwrap();
+            assert_eq!(response.response, expected, "Port-scoped GET leaf {leaf:#06x}");
+            let global_request = [EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, 0];
+            let global = session.handle_get(&global_request, &OamConfig::default(), [0; 6]).unwrap();
+            assert_eq!(global.response, [EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, BAD_PARAMETERS, 0],
+                "ONU/global GET must be rejected for Port-scoped leaf {leaf:#06x}");
+        }
+    }
+
+    #[test]
     fn port_scoped_loop_multicast_tag_and_group_limit_attributes_validate_instances() {
         let mut session = CtcSession::new();
         let port = Object {
