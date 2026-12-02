@@ -510,7 +510,8 @@ impl CtcSession {
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007 | 0x000c
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0041 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object.is_none() => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => Err(NO_RESOURCE),
             _ => Err(BAD_PARAMETERS),
@@ -531,9 +532,9 @@ impl CtcSession {
                 if value.len() == 4 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => NO_RESOURCE,
-            // CTC 0x0017 is PortLoopDetect, not a VLAN attribute.
+            // GB/T 37083-2018 B.24 defines PortLoopDetect at ONU scope.
             // Its four-byte state is 0x00000001 (disabled) or 0x00000002 (enabled).
-            (EXTENDED_ATTRIBUTE, 0x0017) if object_is_port(object) => {
+            (EXTENDED_ATTRIBUTE, 0x0017) if object.is_none() => {
                 if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
             },
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
@@ -558,7 +559,8 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0044) if object.is_none() => {
                 if valid_multicast_control_container(value, false) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
+            // GB/T 37083-2018 B.34 defines MulticastTagOper at ONU scope.
+            (EXTENDED_ATTRIBUTE, 0x0042) if object.is_none() => {
                 if !valid_multicast_tag_operation(value) { return BAD_PARAMETERS; }
                 self.vlan_object = object.map(|item| item.index);
                 self.vlan_mode = Some(value[0]);
@@ -572,7 +574,9 @@ impl CtcSession {
                 self.multicast_config_status = "pending-backend";
                 NO_RESOURCE
             }
-            (EXTENDED_ATTRIBUTE, 0x0045) if object_is_port(object) => {
+            // GB/T 37083-2018 B.37 defines GroupNumMax at ONU scope.
+            // The one-byte field has no narrower enumerated range in the table.
+            (EXTENDED_ATTRIBUTE, 0x0045) if object.is_none() => {
                 if value.len() == 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
