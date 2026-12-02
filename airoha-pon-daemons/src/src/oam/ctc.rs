@@ -701,11 +701,12 @@ fn valid_alarm_admin_state(object: Option<Object>, value: &[u8]) -> bool {
     }
 
     match alarm_id {
-        // ONU alarms captured from the OLT; ID 0x0008 is reserved.
-        0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007 => object.is_none(),
-        // Table 31 classifies these as Ethernet Port alarms.
-        0x0302 | 0x0304 => object_is_port(object),
-        // Do not infer support for uncaptured alarm IDs or scopes.
+        // GB/T 37083-2018 Table 31: ONU alarm IDs; 0x0008 is reserved.
+        0x0001..=0x000d if alarm_id != 0x0008 => object.is_none(),
+        // Table 31: PON interface alarm and performance threshold IDs.
+        0x0101..=0x0134 => object_is_ponif(object),
+        // Table 31: Ethernet UNI Port alarm IDs.
+        0x0301..=0x0307 => object_is_port(object),
         _ => false,
     }
 }
@@ -1093,61 +1094,37 @@ mod tests {
     }
 
     #[test]
-    fn alarm_admin_state_valid_captured_values_are_unavailable_not_malformed() {
+    fn alarm_admin_state_uses_table_31_ids_and_object_scopes() {
         let mut session = CtcSession::new();
-        for alarm_id in [0x0002u16, 0x0003, 0x0004, 0x0005, 0x0007] {
-            for alarm_config in [1u32, 2] {
-                let mut value = alarm_id.to_be_bytes().to_vec();
-                value.extend_from_slice(&alarm_config.to_be_bytes());
-                assert_eq!(
-                    session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value),
-                    NO_RESOURCE,
-                    "valid captured AlarmID {alarm_id:#06x} config {alarm_config}"
-                );
-            }
+        let onu_ids = [0x0001u16, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0009, 0x000a, 0x000b, 0x000c, 0x000d];
+        for alarm_id in onu_ids {
+            let mut value = alarm_id.to_be_bytes().to_vec();
+            value.extend_from_slice(&2u32.to_be_bytes());
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value), NO_RESOURCE);
+            let port = Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x0100_ffff, encoded_len: 8 };
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value), BAD_PARAMETERS);
         }
 
-        assert_eq!(
-            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 2, 0, 0, 0, 3]),
-            BAD_PARAMETERS
-        );
-        assert_eq!(
-            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 8, 0, 0, 0, 2]),
-            BAD_PARAMETERS
-        );
-        assert_eq!(
-            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[1, 0x01, 0, 0, 0, 1]),
-            BAD_PARAMETERS
-        );
-        let port = Object {
-            branch: OBJECT_BRANCH,
-            leaf: OBJECT_LEAF_PORT,
-            index: 0x0100_ffff,
-            encoded_len: 8,
-        };
-        for alarm_id in [0x0302u16, 0x0304] {
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 8, 0, 0, 0, 2]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 2, 0, 0, 0, 3]), BAD_PARAMETERS);
+
+        let ponif = Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PONIF, index: 0, encoded_len: 8 };
+        for alarm_id in [0x0101u16, 0x0114, 0x0115, 0x0134] {
+            let mut value = alarm_id.to_be_bytes().to_vec();
+            value.extend_from_slice(&1u32.to_be_bytes());
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(ponif), &value), NO_RESOURCE);
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value), BAD_PARAMETERS);
+        }
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(ponif), &[1, 0x35, 0, 0, 0, 1]), BAD_PARAMETERS);
+
+        let port = Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x0100_ffff, encoded_len: 8 };
+        for alarm_id in [0x0301u16, 0x0302, 0x0304, 0x0307] {
             let mut value = alarm_id.to_be_bytes().to_vec();
             value.extend_from_slice(&2u32.to_be_bytes());
-            assert_eq!(
-                session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value),
-                NO_RESOURCE,
-                "captured Port AlarmID {alarm_id:#06x} is well-formed but lacks a backend"
-            );
-            assert_eq!(
-                session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value),
-                BAD_PARAMETERS,
-                "Port AlarmID {alarm_id:#06x} requires a Port instance"
-            );
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value), NO_RESOURCE);
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value), BAD_PARAMETERS);
         }
-        for alarm_id in [0x0002u16, 0x0003, 0x0004, 0x0005, 0x0007] {
-            let mut value = alarm_id.to_be_bytes().to_vec();
-            value.extend_from_slice(&2u32.to_be_bytes());
-            assert_eq!(
-                session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value),
-                BAD_PARAMETERS,
-                "ONU AlarmID {alarm_id:#06x} must not carry a Port instance"
-            );
-        }
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &[3, 8, 0, 0, 0, 2]), BAD_PARAMETERS);
     }
 
     #[test]
@@ -1474,7 +1451,7 @@ mod tests {
 
     #[test]
     fn port_scoped_attributes_get_requires_and_echoes_each_port_instance() {
-        let session = CtcSession::new();
+        let mut session = CtcSession::new();
         let port = [
             OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
         ];
