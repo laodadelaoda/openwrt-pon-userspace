@@ -29,7 +29,11 @@ const EXTENDED_ACTION: u8 = 0xc9;
 
 const LEAF_ONU_SN: u16 = 0x0001;
 const LEAF_OPTICAL_DIAG: u16 = 0x0005;
+const LEAF_ONU_CAPABILITIES_3: u16 = 0x000c;
 const LEAF_VLAN: u16 = 0x0021;
+
+// Captured from Nokia XG-040G-MD: IPv6Supported=0, remaining fields=0x0001.
+const ONU_CAPABILITIES_3: [u8; 3] = [0x00, 0x00, 0x01];
 
 const RESULT_OK: u8 = 0x80;
 const BAD_PARAMETERS: u8 = 0x86;
@@ -385,10 +389,12 @@ impl CtcSession {
                     if value == [0x03] { Err(NO_RESOURCE) } else { Err(BAD_PARAMETERS) }
                 }
                 (EXTENDED_ATTRIBUTE, 0x0044, None, Some(value)) => {
-                    if valid_multicast_control_container(value, true) {
-                        Err(NO_RESOURCE)
-                    } else {
+                    if !valid_multicast_control_container(value, true) {
                         Err(BAD_PARAMETERS)
+                    } else if !onu_ipv6_supported() && multicast_control_requires_ipv6(value) {
+                        Err(BAD_PARAMETERS)
+                    } else {
+                        Err(NO_RESOURCE)
                     }
                 }
                 _ if query_value.is_some() => Err(BAD_PARAMETERS),
@@ -506,9 +512,11 @@ impl CtcSession {
                 config.active_serial_number.map(|serial| serial.to_vec()).ok_or(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, LEAF_OPTICAL_DIAG) if object.is_none() =>
                 config.active_optical_diagnostics.map(|value| value.to_vec()).ok_or(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, LEAF_ONU_CAPABILITIES_3) if object.is_none() =>
+                Ok(ONU_CAPABILITIES_3.to_vec()),
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => Err(NO_RESOURCE),
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007 | 0x000c
+            (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => Err(NO_RESOURCE),
@@ -557,7 +565,13 @@ impl CtcSession {
                 NO_RESOURCE
             }
             (EXTENDED_ATTRIBUTE, 0x0044) if object.is_none() => {
-                if valid_multicast_control_container(value, false) { NO_RESOURCE } else { BAD_PARAMETERS }
+                if !valid_multicast_control_container(value, false) {
+                    BAD_PARAMETERS
+                } else if !onu_ipv6_supported() && multicast_control_requires_ipv6(value) {
+                    BAD_PARAMETERS
+                } else {
+                    NO_RESOURCE
+                }
             }
             // GB/T 37083-2018 Table 10 defines MulticastTagOper on Port objects.
             (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
@@ -709,6 +723,15 @@ fn valid_alarm_admin_state(object: Option<Object>, value: &[u8]) -> bool {
         0x0301..=0x0307 => object_is_port(object),
         _ => false,
     }
+}
+
+fn onu_ipv6_supported() -> bool {
+    ONU_CAPABILITIES_3[0] == 0x01
+}
+
+fn multicast_control_requires_ipv6(value: &[u8]) -> bool {
+    // ControlType 0x04/0x05 carry the IPv6/MLD forms; 0x00..0x03 are IPv4 forms.
+    matches!(value.get(1), Some(0x04 | 0x05))
 }
 
 fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
@@ -1247,6 +1270,84 @@ mod tests {
         let set = session.handle_set(&set_request).unwrap();
         assert_eq!(set.response, expected_response);
         assert_eq!(object_tlv.len(), 8);
+    }
+
+
+    #[test]
+    fn onu_capabilities_3_reports_captured_ipv6_support_and_gates_ipv6_multicast() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        let capabilities = session
+            .handle_get(
+                &[EXTENDED_ATTRIBUTE, 0x00, LEAF_ONU_CAPABILITIES_3 as u8, 0],
+                &config,
+                [0; 6],
+            )
+            .expect("valid ONUCapabilities-3 GET");
+        assert_eq!(
+            capabilities.response,
+            [EXTENDED_ATTRIBUTE, 0x00, LEAF_ONU_CAPABILITIES_3 as u8, 3, 0x00, 0x00, 0x01, 0],
+        );
+
+        let port = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+        ];
+        let wrong_scope = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+            EXTENDED_ATTRIBUTE, 0, LEAF_ONU_CAPABILITIES_3 as u8, 0,
+        ];
+        let invalid_scope = session
+            .handle_get(&wrong_scope, &config, [0; 6])
+            .expect("well-formed GET with invalid object scope");
+        assert_eq!(
+            invalid_scope.response,
+            [
+                port.as_slice(),
+                &[EXTENDED_ATTRIBUTE, 0, LEAF_ONU_CAPABILITIES_3 as u8, BAD_PARAMETERS],
+                &[0],
+            ].concat(),
+        );
+
+        // ControlType 0x00 is IPv4 and remains a valid request; backend is absent.
+        let ipv4_get = [
+            EXTENDED_ATTRIBUTE, 0, 0x44, 3, 0x03, 0x00, 0x00, 0,
+        ];
+        let ipv4 = session.handle_get(&ipv4_get, &config, [0; 6]).unwrap();
+        assert_eq!(ipv4.response, [EXTENDED_ATTRIBUTE, 0, 0x44, NO_RESOURCE, 0]);
+
+        // ControlType 0x04/0x05 are IPv6/MLD forms and are rejected by IPv6Supported=0.
+        let ipv6_get = [
+            EXTENDED_ATTRIBUTE, 0, 0x44, 3, 0x03, 0x04, 0x00, 0,
+        ];
+        let ipv6 = session.handle_get(&ipv6_get, &config, [0; 6]).unwrap();
+        assert_eq!(ipv6.response, [EXTENDED_ATTRIBUTE, 0, 0x44, BAD_PARAMETERS, 0]);
+
+        // The same capability check applies to SET, after validating the full container.
+        let ipv4_set = [
+            EXTENDED_ATTRIBUTE, 0, 0x44, 13,
+            0x00, 0x00, 0x01,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        let ipv4_set_result = session.handle_set(&ipv4_set).unwrap();
+        assert_eq!(
+            ipv4_set_result.response,
+            [EXTENDED_ATTRIBUTE, 0, 0x44, NO_RESOURCE, 0],
+        );
+
+        let ipv6_set = [
+            EXTENDED_ATTRIBUTE, 0, 0x44, 23,
+            0x00, 0x04, 0x01,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        let ipv6_set_result = session.handle_set(&ipv6_set).unwrap();
+        assert_eq!(
+            ipv6_set_result.response,
+            [EXTENDED_ATTRIBUTE, 0, 0x44, BAD_PARAMETERS, 0],
+        );
     }
 
     #[test]
