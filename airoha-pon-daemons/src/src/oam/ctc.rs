@@ -1719,6 +1719,80 @@ mod tests {
         assert_eq!(other_port.index, 0x01000002);
     }
 
+
+    #[test]
+    fn captured_port_attributes_keep_port1_and_port2_scopes_independent() {
+        let mut session = CtcSession::new();
+
+        for index in [1u32, 2u32] {
+            let object = [
+                OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4,
+                1, 0, 0, index as u8,
+            ];
+
+            for (leaf, value) in [
+                (0x0017u16, &[0, 0, 0, 1][..]),
+                (0x0042u16, &[0x00][..]),
+                (0x0045u16, &[0x04][..]),
+            ] {
+                let get_request = [
+                    object.as_slice(),
+                    &[EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, 0],
+                ].concat();
+                let get_expected = [
+                    object.as_slice(),
+                    &[EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, NO_RESOURCE, 0],
+                ].concat();
+                let get = session
+                    .handle_get(&get_request, &OamConfig::default(), [0; 6])
+                    .expect("valid Port-scoped GET");
+                assert_eq!(get.response, get_expected, "GET Port {index}, leaf {leaf:#06x}");
+
+                let set_request = [
+                    object.as_slice(),
+                    &[EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, value.len() as u8],
+                    value,
+                    &[0],
+                ].concat();
+                let set_expected = [
+                    object.as_slice(),
+                    &[EXTENDED_ATTRIBUTE, (leaf >> 8) as u8, leaf as u8, NO_RESOURCE, 0],
+                ].concat();
+                let set = session
+                    .handle_set(&set_request)
+                    .expect("valid Port-scoped SET");
+                assert_eq!(set.response, set_expected, "SET Port {index}, leaf {leaf:#06x}");
+            }
+        }
+
+        // A single PDU alternating Port 1 and Port 2 must preserve each
+        // object's scope and response order without leaking the previous index.
+        let port1 = [OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1];
+        let port2 = [OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 2];
+        let request = [
+            port1.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x17],
+            port2.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x42],
+            port1.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x45],
+            &[0],
+        ].concat();
+        let expected = [
+            port1.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x17, NO_RESOURCE],
+            port2.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x42, NO_RESOURCE],
+            port1.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x45, NO_RESOURCE],
+            &[0],
+        ].concat();
+        let response = session
+            .handle_get(&request, &OamConfig::default(), [0; 6])
+            .expect("valid alternating multi-port GET");
+        assert_eq!(response.response, expected);
+    }
+
     #[test]
     fn performance_monitoring_status_validates_wire_width_state_and_period() {
         assert!(valid_performance_monitoring_status(&[0x00, 0x01, 0x00, 0x00, 0x03, 0x84]));
