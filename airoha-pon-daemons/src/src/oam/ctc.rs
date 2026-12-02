@@ -505,7 +505,12 @@ impl CtcSession {
                 if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
-            (EXTENDED_ATTRIBUTE, LEAF_VLAN | 0x0017) if object_is_port(object) => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => NO_RESOURCE,
+            // CTC 0x0017 is PortLoopDetect, not a VLAN attribute.
+            // Its four-byte state is 0x00000001 (disabled) or 0x00000002 (enabled).
+            (EXTENDED_ATTRIBUTE, 0x0017) if object_is_port(object) => {
+                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
+            },
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
                 if valid_multicast_vlan_operation(value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
