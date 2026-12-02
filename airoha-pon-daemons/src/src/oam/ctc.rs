@@ -594,8 +594,15 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0081) => {
                 if valid_alarm_admin_state(object, value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            // Current/history performance counters are read-only data, not SET configuration.
-            (EXTENDED_ATTRIBUTE, 0x00b2 | 0x00b3)
+            // Current counters (0x00b2) support an empty SET VariableContainer
+            // to reset the selected Port/PONIF counters. No EPON counter-reset
+            // backend is available yet, so a valid reset request returns 0x87.
+            (EXTENDED_ATTRIBUTE, 0x00b2)
+                if object_is_port(object) || object_is_ponif(object) => {
+                    if value.is_empty() { NO_RESOURCE } else { BAD_PARAMETERS }
+                }
+            // Historical counters (0x00b3) are GET-only.
+            (EXTENDED_ATTRIBUTE, 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => BAD_PARAMETERS,
             (EXTENDED_ACTION, 0x0001) if object.is_none() => NO_RESOURCE,
             (EXTENDED_ACTION, 0x0048) if object.is_none() => {
@@ -1208,12 +1215,21 @@ mod tests {
                 session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, Some(object), &[0, 3, 0, 0, 3, 0x84]),
                 BAD_PARAMETERS
             );
-            for leaf in [0x00b2, 0x00b3] {
-                assert_eq!(
-                    session.set_value(EXTENDED_ATTRIBUTE, leaf, Some(object), &[0; 6]),
-                    BAD_PARAMETERS
-                );
-            }
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[]),
+                NO_RESOURCE,
+                "current-counter reset is valid but has no EPON backend"
+            );
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0]),
+                BAD_PARAMETERS,
+                "current-counter reset request must have an empty value"
+            );
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, Some(object), &[]),
+                BAD_PARAMETERS,
+                "historical counters are GET-only"
+            );
         }
     }
 
