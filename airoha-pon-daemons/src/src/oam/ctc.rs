@@ -514,9 +514,13 @@ impl CtcSession {
                 config.active_optical_diagnostics.map(|value| value.to_vec()).ok_or(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, LEAF_ONU_CAPABILITIES_3) if object.is_none() =>
                 Ok(ONU_CAPABILITIES_3.to_vec()),
+            (EXTENDED_ATTRIBUTE, 0x0002) if object.is_none() =>
+                Ok(config.software_version.clone()),
+            (EXTENDED_ATTRIBUTE, 0x0003) if object.is_none() =>
+                Ok(config.chipset_id.to_vec()),
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => Err(NO_RESOURCE),
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007
+            (EXTENDED_ATTRIBUTE, 0x0004 | 0x0007
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => Err(NO_RESOURCE),
@@ -1716,4 +1720,35 @@ mod tests {
         );
         assert_eq!(session.unsupported_requests, 1);
     }
+
+    #[test]
+    fn captured_firmware_and_chip_id_gets_use_existing_configuration() {
+        let session = CtcSession::new();
+        let mut config = OamConfig::default();
+        config.software_version = b"OpenWrt".to_vec();
+        config.chipset_id = [0x00, 0x00, 0x75, 0x81, 0x00, 0x00, 0x00, 0x00];
+
+        let firmware = session
+            .handle_get(&[EXTENDED_ATTRIBUTE, 0x00, 0x02, 0], &config, [0; 6])
+            .expect("valid firmware GET");
+        assert_eq!(
+            firmware.response,
+            [EXTENDED_ATTRIBUTE, 0x00, 0x02, 7, b'O', b'p', b'e', b'n', b'W', b'r', b't', 0]
+        );
+
+        let chip_id = session
+            .handle_get(&[EXTENDED_ATTRIBUTE, 0x00, 0x03, 0], &config, [0; 6])
+            .expect("valid chip ID GET");
+        assert_eq!(
+            chip_id.response,
+            [EXTENDED_ATTRIBUTE, 0x00, 0x03, 8, 0x00, 0x00, 0x75, 0x81, 0x00, 0x00, 0x00, 0x00, 0]
+        );
+
+        let port = Some(Object {
+            branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x0100_0001, encoded_len: 8,
+        });
+        assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, 0x0002, port, &config), Err(BAD_PARAMETERS));
+        assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, 0x0003, port, &config), Err(BAD_PARAMETERS));
+    }
+
 }
