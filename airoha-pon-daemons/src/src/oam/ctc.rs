@@ -133,19 +133,20 @@ impl CtcSession {
         if tlv[2..5] != config.ctc_oui {
             return Ok(None);
         }
+        // The standard defines ExtSupport values 0 and 1. Reserved values
+        // are ignored rather than treated as a malformed CTC discovery frame.
         if tlv[5] > 1 {
-            return Err("CTC information TLV has an invalid extension-support value");
+            return Ok(None);
         }
 
         let has_version_list = length > 7;
         if has_version_list {
-            if tlv[5] != 1 || tlv[6] != 0 {
-                return Err("CTC version list has an invalid support or version field");
-            }
-            for entry in tlv[7..length].chunks_exact(4) {
-                if entry[..3] != config.ctc_oui {
-                    return Err("CTC version list contains an unexpected OUI");
-                }
+            // A version list is meaningful only when the sender advertises
+            // extended OAM support. Version is an octet (0x00..=0xff), not
+            // a field that must always be zero. Each list entry carries its
+            // own OUI, which need not equal the outer TLV OUI.
+            if tlv[5] == 0 {
+                return Ok(None);
             }
             self.state = DiscoveryState::Offered;
             self.selected_version = None;
@@ -287,12 +288,31 @@ impl CtcSession {
         }
         let code = data[0];
         let length = u16::from_be_bytes([data[1], data[2]]) as usize;
-        if data.len() != 3 + length {
-            return Err("CTC authentication data length does not match the message");
-        }
 
         match code {
-            AUTH_REQUEST if length == 1 => {
+            // The legacy upstream format uses 0x0101 as a special request
+            // length for LOID/password authentication, with an implicit type.
+            // Keep the three-byte header bound; do not index a missing body.
+            AUTH_REQUEST if length == 0x0101 => {
+                self.authentication = "pending";
+                self.authentication_failure = None;
+
+                let mut response = Writer::new();
+                response.u8(AUTH_RESPONSE);
+                response.be16(0x0025);
+                response.u8(AUTH_TYPE_LOID_PASSWORD);
+                response.bytes(&fixed_width_right(&config.loid, 24));
+                response.bytes(&fixed_width_right(&config.loid_password, 12));
+                Ok(OrgOutcome {
+                    response: Some(with_org_header(
+                        config.ctc_oui,
+                        OPCODE_AUTHENTICATION,
+                        response.into_vec(),
+                    )),
+                    events: vec!["CTC authentication request type=1 (legacy length 0x0101)".to_owned()],
+                })
+            }
+            AUTH_REQUEST if length == 1 && data.len() == 4 => {
                 let auth_type = data[3];
                 self.authentication = "pending";
                 self.authentication_failure = None;
@@ -319,7 +339,10 @@ impl CtcSession {
                     events: vec![format!("CTC authentication request type={auth_type}")],
                 })
             }
-            AUTH_SUCCESS if length == 0 => {
+            // Upstream accepted SUCCESS/FAILURE irrespective of the legacy
+            // length encoding. Retain that wire compatibility while requiring
+            // the complete fixed header before reading any optional reason byte.
+            AUTH_SUCCESS => {
                 self.authentication = "accepted";
                 self.authentication_failure = None;
                 Ok(OrgOutcome {
@@ -327,15 +350,17 @@ impl CtcSession {
                     events: vec!["CTC authentication accepted".to_owned()],
                 })
             }
-            AUTH_FAILURE if length == 1 && (1..=3).contains(&data[3]) => {
+            AUTH_FAILURE => {
+                let reason = data.get(3).copied();
                 self.authentication = "rejected";
-                self.authentication_failure = Some(data[3]);
+                self.authentication_failure = reason;
+                let event = match reason {
+                    Some(reason) => format!("CTC authentication rejected reason=0x{reason:02x}"),
+                    None => "CTC authentication rejected".to_owned(),
+                };
                 Ok(OrgOutcome {
                     response: None,
-                    events: vec![format!(
-                        "CTC authentication rejected reason=0x{:02x}",
-                        data[3]
-                    )],
+                    events: vec![event],
                 })
             }
             _ => Err("CTC authentication message has an invalid code, length, or value"),
@@ -1048,30 +1073,63 @@ mod tests {
     }
 
     #[test]
-    fn ctc_version_list_requires_matching_oui_and_valid_header_fields() {
+    fn ctc_version_list_accepts_full_version_octet_and_per_entry_oui() {
         let mut session = CtcSession::new();
         let config = OamConfig::default();
 
-        let invalid_support = [
-            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
-            0x11, 0x11, 0x11, 2, 0,
-            0x11, 0x11, 0x11, 0x30,
-        ];
-        assert!(session.handle_information_tlv(&invalid_support, &config).is_err());
-
-        let invalid_list_version = [
+        // Version 0x30 is valid in the outer Version field. The advertised
+        // list may contain entries for other OUIs; the ONU responds with its
+        // own OUI/version list rather than rejecting the entire TLV.
+        let offer = [
             INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
             0x11, 0x11, 0x11, 1, 0x30,
-            0x11, 0x11, 0x11, 0x30,
-        ];
-        assert!(session.handle_information_tlv(&invalid_list_version, &config).is_err());
-
-        let invalid_entry_oui = [
-            INFO_TYPE_ORGANIZATION_SPECIFIC, 11,
-            0x11, 0x11, 0x11, 1, 0,
             0x22, 0x22, 0x22, 0x30,
         ];
-        assert!(session.handle_information_tlv(&invalid_entry_oui, &config).is_err());
+        let response = session.handle_information_tlv(&offer, &config)
+            .expect("valid CTC version list")
+            .expect("CTC discovery response");
+        assert_eq!(response[5], 1);
+        assert_eq!(response[6], 0);
+        assert_eq!(session.snapshot().discovery_state, "version-offered");
+
+        // Reserved ExtSupport values are ignored, not fatal to OAM processing.
+        let reserved_support = [
+            INFO_TYPE_ORGANIZATION_SPECIFIC, 7,
+            0x11, 0x11, 0x11, 2, 0,
+        ];
+        assert!(session.handle_information_tlv(&reserved_support, &config)
+            .expect("reserved ExtSupport is ignored").is_none());
+    }
+
+    #[test]
+    fn captured_olt_version_frames_3_6_9_are_parsed_without_false_selection() {
+        let config = OamConfig::default();
+        let frames: &[&[u8]] = &[
+            // Frame 3: Version 0x30; five OUI-Version entries; two pad bytes.
+            &[0xfe, 0x1b, 0x11, 0x11, 0x11, 0x01, 0x30,
+              0x11, 0x11, 0x11, 0x30, 0x11, 0x11, 0x11, 0x21,
+              0x11, 0x11, 0x11, 0x20, 0x11, 0x11, 0x11, 0x13,
+              0x11, 0x11, 0x11, 0x01, 0x00, 0x00],
+            // Frame 6: Version 0x30; one OUI-Version entry; two pad bytes.
+            &[0xfe, 0x0b, 0x11, 0x11, 0x11, 0x01, 0x30,
+              0x11, 0x11, 0x11, 0x30, 0x00, 0x00],
+            // Frame 9: Version 0x21; one OUI-Version entry; two pad bytes.
+            &[0xfe, 0x0b, 0x11, 0x11, 0x11, 0x01, 0x21,
+              0x11, 0x11, 0x11, 0x21, 0x00, 0x00],
+        ];
+
+        for (index, frame) in frames.iter().enumerate() {
+            let mut session = CtcSession::new();
+            let response = session.handle_information_tlv(frame, &config)
+                .unwrap_or_else(|error| panic!("capture frame {}: {error}", [3, 6, 9][index]))
+                .expect("OLT version-list advertisement must receive an ONU response");
+            assert_eq!(response[0], INFO_TYPE_ORGANIZATION_SPECIFIC);
+            assert_eq!(response[1] as usize, response.len());
+            assert_eq!(response[5], 1);
+            assert_eq!(response[6], 0);
+            assert_eq!(session.snapshot().discovery_state, "version-offered");
+            assert_eq!(session.snapshot().selected_version, None);
+        }
     }
 
     #[test]
@@ -1822,23 +1880,45 @@ mod tests {
     }
 
     #[test]
-    fn authentication_requires_exact_declared_length_and_valid_codes() {
+    fn authentication_preserves_standard_and_legacy_upstream_wire_forms() {
         let mut session = CtcSession::new();
-        let config = OamConfig::default();
+        let mut config = OamConfig::default();
+        config.loid = b"ABC".to_vec();
+        config.loid_password = b"PW".to_vec();
 
-        assert!(session.handle_authentication(&[AUTH_REQUEST, 0x01, 0x01, AUTH_TYPE_LOID_PASSWORD], &config).is_err());
-        assert!(session.handle_authentication(&[AUTH_SUCCESS, 0, 1, 0], &config).is_err());
-        assert!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 4], &config).is_err());
-        assert!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 2, 0], &config).is_err());
-
+        // Standard one-byte request form.
         let result = session.handle_authentication(
             &[AUTH_REQUEST, 0, 1, AUTH_TYPE_LOID_PASSWORD],
             &config,
-        ).expect("one-byte LOID/password request");
+        ).expect("standard LOID/password request");
         let response = result.response.expect("authentication response");
         assert_eq!(&response[4..8], &[AUTH_RESPONSE, 0, 0x25, AUTH_TYPE_LOID_PASSWORD]);
-        assert_eq!(&response[8..32], &[0; 24]);
-        assert_eq!(&response[32..44], &[0; 12]);
+        assert_eq!(&response[8..29], &[0; 21]);
+        assert_eq!(&response[29..32], b"ABC");
+        assert_eq!(&response[32..42], &[0; 10]);
+        assert_eq!(&response[42..44], b"PW");
+
+        // Legacy upstream form: 0x0101 implies LOID/password type.
+        let legacy = session.handle_authentication(&[AUTH_REQUEST, 0x01, 0x01], &config)
+            .expect("legacy 0x0101 request without an out-of-bounds read");
+        assert_eq!(&legacy.response.unwrap()[4..8], &[AUTH_RESPONSE, 0, 0x25, AUTH_TYPE_LOID_PASSWORD]);
+
+        // SUCCESS/FAILURE retain upstream acceptance semantics, while absent
+        // optional failure data is handled without indexing beyond the slice.
+        assert_eq!(session.handle_authentication(&[AUTH_SUCCESS, 0, 1, 0], &config)
+            .unwrap().response, None);
+        assert_eq!(session.snapshot().authentication, "accepted");
+        assert_eq!(session.handle_authentication(&[AUTH_FAILURE, 0, 0], &config)
+            .unwrap().response, None);
+        assert_eq!(session.snapshot().authentication, "rejected");
+        assert_eq!(session.snapshot().authentication_failure, None);
+        assert_eq!(session.handle_authentication(&[AUTH_FAILURE, 0, 1, 4], &config)
+            .unwrap().response, None);
+        assert_eq!(session.snapshot().authentication_failure, Some(4));
+
+        assert!(session.handle_authentication(&[AUTH_REQUEST, 0, 1], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_REQUEST, 0, 2, AUTH_TYPE_LOID_PASSWORD], &config).is_err());
+        assert!(session.handle_authentication(&[AUTH_REQUEST, 1], &config).is_err());
     }
 
     #[test]
