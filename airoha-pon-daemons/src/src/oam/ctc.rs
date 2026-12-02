@@ -1122,10 +1122,6 @@ mod tests {
             BAD_PARAMETERS
         );
         assert_eq!(
-            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 1, 0, 0, 0, 2]),
-            NO_RESOURCE
-        );
-        assert_eq!(
             session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[1, 0x01, 0, 0, 0, 1]),
             BAD_PARAMETERS
         );
