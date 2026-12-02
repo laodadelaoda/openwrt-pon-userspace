@@ -415,6 +415,11 @@ impl CtcSession {
                     events.push(format_variable_event(
                         "GET", object, branch, leaf, 0, code, None,
                     ));
+                    if branch == EXTENDED_ATTRIBUTE && leaf == LEAF_OPTICAL_DIAG {
+                        if let Some(reason) = config.active_optical_diagnostics_unavailable_reason.as_deref() {
+                            events.push(format!("CTC DDMI GET unavailable: {reason}"));
+                        }
+                    }
                     encode_result_tlv(&mut response, branch, leaf, code);
                 }
             }
@@ -1201,10 +1206,13 @@ mod tests {
         );
 
         config.active_optical_diagnostics = None;
+        config.active_optical_diagnostics_unavailable_reason =
+            Some("frontend calibration is not ready".to_owned());
         let unavailable = session
             .handle_get(&[EXTENDED_ATTRIBUTE, 0x00, LEAF_OPTICAL_DIAG as u8, 0], &config, [0; 6])
             .expect("well-formed GET without valid frontend telemetry");
         assert!(unavailable.events[0].contains("result=0x87"));
+        assert!(unavailable.events[1].contains("frontend calibration is not ready"));
 
         let wrong_object = [
             OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,

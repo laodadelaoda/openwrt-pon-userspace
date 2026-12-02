@@ -100,11 +100,24 @@ pub fn run_agent(
             }
             CODE_ORGANIZATION_SPECIFIC if config.ctc_enabled() => {
                 config.active_serial_number = active_serial_number(interface).ok().flatten();
-                config.active_optical_diagnostics =
-                    airoha_ponctl::netlink::get_optical_diagnostics(parent_ifindex)
-                        .ok()
-                        .flatten()
-                        .map(|diagnostics| diagnostics.to_ctc_value());
+                match airoha_ponctl::netlink::get_optical_diagnostics(parent_ifindex) {
+                    Ok(Some(diagnostics)) => {
+                        config.active_optical_diagnostics = Some(diagnostics.to_ctc_value());
+                        config.active_optical_diagnostics_unavailable_reason = None;
+                    }
+                    Ok(None) => {
+                        config.active_optical_diagnostics = None;
+                        config.active_optical_diagnostics_unavailable_reason = Some(
+                            "frontend calibration is not ready or required SFF-8472 telemetry is incomplete".to_owned(),
+                        );
+                    }
+                    Err(error) => {
+                        config.active_optical_diagnostics = None;
+                        config.active_optical_diagnostics_unavailable_reason = Some(format!(
+                            "xPON Generic Netlink status read failed: {error}"
+                        ));
+                    }
+                }
                 match ctc.handle_organization_pdu(pdu.payload, &config, source_mac) {
                     Ok(outcome) => {
                         for event in outcome.events {
