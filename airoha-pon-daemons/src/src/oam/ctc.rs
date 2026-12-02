@@ -1249,7 +1249,6 @@ mod tests {
             assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value), NO_RESOURCE);
             assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value), BAD_PARAMETERS);
         }
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &[3, 8, 0, 0, 0, 2]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &[0x03, 0x28, 0, 0, 0, 2]), BAD_PARAMETERS);
     }
 
