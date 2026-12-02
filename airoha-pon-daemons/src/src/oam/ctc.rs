@@ -1872,6 +1872,96 @@ mod tests {
     }
 
     #[test]
+    fn fast_leave_ability_get_is_global_and_unavailable_without_real_sequence() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+
+        // B.1.37 defines a global ONU SEQUENCE value (4 + 4*X bytes).
+        // The captured GET has no object and no query value. Do not copy the
+        // legacy ONU's observed 0x86; this valid GET lacks a real capability
+        // source in the current PonWrt stack, so report 0x87.
+        let result = session
+            .handle_get(
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x46, 0x00],
+                &config,
+                [0; 6],
+            )
+            .expect("valid global FastLeaveAbility GET");
+        assert_eq!(
+            result.response,
+            [EXTENDED_ATTRIBUTE, 0x00, 0x46, NO_RESOURCE, 0],
+        );
+        assert!(result.events[0].contains("leaf=0x0046 length=0 result=0x87"));
+
+        // FastLeaveAbility has ONU scope; attaching a Port object is invalid.
+        let wrong_scope = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+            EXTENDED_ATTRIBUTE, 0, 0x46, 0, 0,
+        ];
+        let invalid = session
+            .handle_get(&wrong_scope, &config, [0; 6])
+            .expect("well-framed GET with invalid FastLeaveAbility scope");
+        assert_eq!(
+            invalid.response,
+            [
+                OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+                EXTENDED_ATTRIBUTE, 0, 0x46, BAD_PARAMETERS, 0,
+            ],
+        );
+    }
+
+    #[test]
+    fn multicast_vlan_list_get_is_port_scoped_and_validates_action() {
+        let mut session = CtcSession::new();
+        let config = OamConfig::default();
+        let port = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+        ];
+
+        // B.1.32: Action 0x03 lists this Port's multicast VLANs.
+        // No captured OLT GET is known; this locks the standard parser path
+        // without treating the request as observed deployment traffic.
+        let request = [
+            port.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x41, 1, 0x03, 0],
+        ].concat();
+        let result = session
+            .handle_get(&request, &config, [0; 6])
+            .expect("valid Port-scoped multicast VLAN list GET");
+        assert_eq!(
+            result.response,
+            [
+                port.as_slice(),
+                &[EXTENDED_ATTRIBUTE, 0, 0x41, NO_RESOURCE, 0],
+            ].concat(),
+        );
+
+        let invalid_action = [
+            port.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0x41, 1, 0x01, 0],
+        ].concat();
+        let invalid = session
+            .handle_get(&invalid_action, &config, [0; 6])
+            .expect("well-framed GET with non-list action");
+        assert_eq!(
+            invalid.response,
+            [
+                port.as_slice(),
+                &[EXTENDED_ATTRIBUTE, 0, 0x41, BAD_PARAMETERS, 0],
+            ].concat(),
+        );
+
+        let wrong_scope = [EXTENDED_ATTRIBUTE, 0, 0x41, 1, 0x03, 0];
+        let invalid = session
+            .handle_get(&wrong_scope, &config, [0; 6])
+            .expect("well-framed GET without required Port object");
+        assert_eq!(
+            invalid.response,
+            [EXTENDED_ATTRIBUTE, 0, 0x41, BAD_PARAMETERS, 0],
+        );
+    }
+
+    #[test]
     fn multicast_control_get_query_consumes_its_variable_container() {
         let mut session = CtcSession::new();
         let config = OamConfig::default();
