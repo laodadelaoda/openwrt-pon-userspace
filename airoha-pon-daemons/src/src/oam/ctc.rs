@@ -1543,6 +1543,86 @@ mod tests {
     }
 
     #[test]
+    fn performance_monitoring_reset_rejects_incomplete_duplicate_truncated_and_nonzero_segments() {
+        let make_request = |segments: &[(usize, Vec<u8>)]| {
+            let mut request = vec![
+                OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            ];
+            for (declared_width, value) in segments {
+                request.extend_from_slice(&[
+                    EXTENDED_ATTRIBUTE, 0, 0xb2,
+                    if *declared_width == 128 { 0 } else { *declared_width as u8 },
+                ]);
+                request.extend_from_slice(value);
+            }
+            request.push(0);
+            request
+        };
+        let expected_bad_parameters = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0, 0xb2, BAD_PARAMETERS, 0,
+        ];
+
+        let missing_final = make_request(&[
+            (128, vec![0; 128]),
+            (128, vec![0; 128]),
+        ]);
+        let missing_middle = make_request(&[
+            (128, vec![0; 128]),
+            (40, vec![0; 40]),
+        ]);
+        let duplicate_extra = make_request(&[
+            (128, vec![0; 128]),
+            (128, vec![0; 128]),
+            (128, vec![0; 128]),
+            (40, vec![0; 40]),
+        ]);
+
+        let mut session = CtcSession::new();
+        for (request, label) in [
+            (missing_final, "missing 40-byte final segment"),
+            (missing_middle, "missing one 128-byte segment"),
+            (duplicate_extra, "extra duplicate 128-byte segment"),
+        ] {
+            let outcome = session.handle_set(&request).expect(label);
+            assert_eq!(outcome.response, expected_bad_parameters, "{label}");
+            assert!(outcome.events[0].contains("result=0x86"), "{label}");
+        }
+
+        let truncated = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0, 0xb2, 0,
+        ];
+        let mut truncated = truncated.to_vec();
+        truncated.extend_from_slice(&[0; 128]);
+        truncated.extend_from_slice(&[EXTENDED_ATTRIBUTE, 0, 0xb2, 40]);
+        truncated.extend_from_slice(&[0; 39]);
+        truncated.push(0);
+        assert!(
+            session.handle_set(&truncated).is_err(),
+            "a 40-byte segment truncated to 39 bytes must fail framing"
+        );
+
+        for nonzero_offset in [0usize, 128, 256] {
+            let mut segments = vec![
+                (128, vec![0; 128]),
+                (128, vec![0; 128]),
+                (40, vec![0; 40]),
+            ];
+            match nonzero_offset {
+                0 => segments[0].1[0] = 1,
+                128 => segments[1].1[0] = 1,
+                256 => segments[2].1[0] = 1,
+                _ => unreachable!(),
+            }
+            let request = make_request(&segments);
+            let outcome = session.handle_set(&request).expect("well-framed nonzero reset");
+            assert_eq!(outcome.response, expected_bad_parameters,
+                "nonzero byte in segment starting at {nonzero_offset}");
+        }
+    }
+
+    #[test]
     fn performance_monitoring_status_validates_width_and_enum_without_inventing_period_bounds() {
         assert!(valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x84]));
         assert!(valid_performance_monitoring_status(&[0, 1, 0, 0, 3, 0x84]));
