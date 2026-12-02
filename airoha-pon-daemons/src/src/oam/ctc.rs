@@ -510,7 +510,7 @@ impl CtcSession {
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0002 | 0x0003 | 0x0004 | 0x0007 | 0x000c
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object.is_none() => Err(NO_RESOURCE),
+            (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => Err(NO_RESOURCE),
@@ -532,9 +532,9 @@ impl CtcSession {
                 if value.len() == 4 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => NO_RESOURCE,
-            // GB/T 37083-2018 B.24 defines PortLoopDetect at ONU scope.
+            // GB/T 37083-2018 Table 10 defines PortLoopDetect on Port objects.
             // Its four-byte state is 0x00000001 (disabled) or 0x00000002 (enabled).
-            (EXTENDED_ATTRIBUTE, 0x0017) if object.is_none() => {
+            (EXTENDED_ATTRIBUTE, 0x0017) if object_is_port(object) => {
                 if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
             },
             (EXTENDED_ATTRIBUTE, 0x0041) if object_is_port(object) => {
@@ -559,8 +559,8 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0044) if object.is_none() => {
                 if valid_multicast_control_container(value, false) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            // GB/T 37083-2018 B.34 defines MulticastTagOper at ONU scope.
-            (EXTENDED_ATTRIBUTE, 0x0042) if object.is_none() => {
+            // GB/T 37083-2018 Table 10 defines MulticastTagOper on Port objects.
+            (EXTENDED_ATTRIBUTE, 0x0042) if object_is_port(object) => {
                 if !valid_multicast_tag_operation(value) { return BAD_PARAMETERS; }
                 self.vlan_object = object.map(|item| item.index);
                 self.vlan_mode = Some(value[0]);
@@ -574,17 +574,16 @@ impl CtcSession {
                 self.multicast_config_status = "pending-backend";
                 NO_RESOURCE
             }
-            // GB/T 37083-2018 B.37 defines GroupNumMax at ONU scope.
+            // GB/T 37083-2018 Table 10 defines GroupNumMax on Port objects.
             // The one-byte field has no narrower enumerated range in the table.
-            (EXTENDED_ATTRIBUTE, 0x0045) if object.is_none() => {
+            (EXTENDED_ATTRIBUTE, 0x0045) if object_is_port(object) => {
                 if value.len() == 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             (EXTENDED_ATTRIBUTE, 0x0043) if object.is_none() => {
                 if value.len() == 1 && value[0] <= 1 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => {
-                if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
-            }
+            // aFastLeaveAdminState is a read-only ONU attribute (Table 10).
+            (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => BAD_PARAMETERS
             (EXTENDED_ATTRIBUTE, 0x00b1)
                 if object_is_port(object) || object_is_ponif(object) => {
                     if valid_performance_monitoring_status(value) { NO_RESOURCE } else { BAD_PARAMETERS }
@@ -1351,7 +1350,7 @@ mod tests {
         // aFastLeaveAbility is an ONU capability queried by GET, not a SET attribute.
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1, 0, 0, 0, 0]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0046, None, &[0, 0, 0, 1]), BAD_PARAMETERS);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 2]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 2]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0047, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 2]), NO_RESOURCE);
         assert_eq!(session.set_value(EXTENDED_ACTION, 0x0048, None, &[0, 0, 0, 3]), BAD_PARAMETERS);
@@ -1458,39 +1457,43 @@ mod tests {
     }
 
     #[test]
-    fn port_loop_detect_uses_onu_scope_and_validates_four_byte_state() {
+    fn port_scoped_loop_multicast_tag_and_group_limit_attributes_validate_instances() {
         let mut session = CtcSession::new();
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 1]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 2]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 0]), BAD_PARAMETERS);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 1]), BAD_PARAMETERS);
-
-        let port = Some(Object {
+        let port = Object {
             branch: OBJECT_BRANCH,
             leaf: OBJECT_LEAF_PORT,
             index: 0x01000001,
             encoded_len: 8,
-        });
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 2]), BAD_PARAMETERS);
-    }
+        };
+        let other_port = Object { index: 0x01000002, ..port };
 
-    #[test]
-    fn captured_multicast_and_group_limit_sets_use_onu_scope() {
-        let mut session = CtcSession::new();
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[0x00]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[0x01]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[]), BAD_PARAMETERS);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, None, &[0xff]), NO_RESOURCE);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, None, &[]), BAD_PARAMETERS);
+        for value in [&[0, 0, 0, 1][..], &[0, 0, 0, 2][..]] {
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, Some(port), value), NO_RESOURCE);
+        }
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, Some(port), &[0, 0]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, None, &[0, 0, 0, 2]), BAD_PARAMETERS);
 
-        let port = Some(Object {
-            branch: OBJECT_BRANCH,
-            leaf: OBJECT_LEAF_PORT,
-            index: 0x01000001,
-            encoded_len: 8,
-        });
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, port, &[0x00]), BAD_PARAMETERS);
-        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, port, &[0xff]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, Some(port), &[0x00]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, Some(port), &[0x01]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, Some(port), &[]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0042, None, &[0x00]), BAD_PARAMETERS);
+
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, Some(port), &[0xff]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, Some(port), &[]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0045, None, &[0xff]), BAD_PARAMETERS);
+
+        // The second Port instance is independently echoed by the response path.
+        let request = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 2,
+            EXTENDED_ATTRIBUTE, 0, 0x17, 4, 0, 0, 0, 2, 0,
+        ];
+        let expected = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 2,
+            EXTENDED_ATTRIBUTE, 0, 0x17, NO_RESOURCE, 0,
+        ];
+        let response = session.handle_set(&request).unwrap();
+        assert_eq!(response.response, expected);
+        assert_eq!(other_port.index, 0x01000002);
     }
 
     #[test]
