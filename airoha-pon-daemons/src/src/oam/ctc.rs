@@ -677,9 +677,9 @@ fn valid_alarm_admin_state(value: &[u8]) -> bool {
     }
     let alarm_id = u16::from_be_bytes([value[0], value[1]]);
     let alarm_config = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
-    // Only IDs actually observed in the captured OLT requests are admitted
-    // here; the standard reserves unknown IDs and the capture defines scope.
-    matches!(alarm_id, 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007)
+    // GB/T 37083-2018 Table 31 defines AlarmID 0x0001..0x000d and
+    // 0x0101..0x011c; the intervening/reserved IDs are not valid.
+    matches!(alarm_id, 0x0001..=0x000d | 0x0101..=0x011c)
         && matches!(alarm_config, 0x0000_0001 | 0x0000_0002)
 }
 
@@ -1102,6 +1102,14 @@ mod tests {
             session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 8, 0, 0, 0, 2]),
             BAD_PARAMETERS
         );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 1, 0, 0, 0, 2]),
+            NO_RESOURCE
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[1, 0x1c, 0, 0, 0, 1]),
+            NO_RESOURCE
+        );
         let port = Object {
             branch: OBJECT_BRANCH,
             leaf: OBJECT_LEAF_PORT,
@@ -1117,6 +1125,53 @@ mod tests {
             ),
             BAD_PARAMETERS
         );
+    }
+
+    #[test]
+    fn performance_monitoring_objects_use_standard_scope_and_fail_closed_backend() {
+        let session = CtcSession::new();
+        let port = Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x0100_0001,
+            encoded_len: 8,
+        };
+        let ponif = Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PONIF,
+            index: 0,
+            encoded_len: 8,
+        };
+        let llid = Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_LLID,
+            index: 0,
+            encoded_len: 8,
+        };
+
+        for leaf in [0x00b1, 0x00b2, 0x00b3] {
+            assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, leaf, Some(port), &OamConfig::default()), Err(NO_RESOURCE));
+            assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, leaf, Some(ponif), &OamConfig::default()), Err(NO_RESOURCE));
+            assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, leaf, Some(llid), &OamConfig::default()), Err(BAD_PARAMETERS));
+        }
+
+        let mut session = CtcSession::new();
+        for object in [port, ponif] {
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, Some(object), &[0, 2, 0, 0, 3, 0x84]),
+                NO_RESOURCE
+            );
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, Some(object), &[0, 3, 0, 0, 3, 0x84]),
+                BAD_PARAMETERS
+            );
+            for leaf in [0x00b2, 0x00b3] {
+                assert_eq!(
+                    session.set_value(EXTENDED_ATTRIBUTE, leaf, Some(object), &[0; 6]),
+                    BAD_PARAMETERS
+                );
+            }
+        }
     }
 
     #[test]
