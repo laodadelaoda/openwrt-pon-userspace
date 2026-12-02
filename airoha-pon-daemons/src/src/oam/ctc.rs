@@ -573,8 +573,13 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0047) if object.is_none() => {
                 if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, 0x00b1 | 0x00b2 | 0x00b3)
-                if object_is_port(object) || object_is_ponif(object) => NO_RESOURCE,
+            (EXTENDED_ATTRIBUTE, 0x00b1)
+                if object_is_port(object) || object_is_ponif(object) => {
+                    if valid_performance_monitoring_status(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+                }
+            // Current/history performance counters are read-only data, not SET configuration.
+            (EXTENDED_ATTRIBUTE, 0x00b2 | 0x00b3)
+                if object_is_port(object) || object_is_ponif(object) => BAD_PARAMETERS,
             (EXTENDED_ACTION, 0x0001) if object.is_none() => NO_RESOURCE,
             (EXTENDED_ACTION, 0x0048) if object.is_none() => {
                 if valid_u32_enum(value, &[1, 2]) { NO_RESOURCE } else { BAD_PARAMETERS }
@@ -649,6 +654,15 @@ fn valid_u32_enum(value: &[u8], allowed: &[u32]) -> bool {
     }
     let raw = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
     allowed.contains(&raw)
+}
+
+fn valid_performance_monitoring_status(value: &[u8]) -> bool {
+    if value.len() != 6 {
+        return false;
+    }
+    let status = u16::from_be_bytes([value[0], value[1]]);
+    let period = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
+    matches!(status, 0x0001 | 0x0002) && period >= 900
 }
 
 fn valid_fast_leave_ability(value: &[u8]) -> bool {
@@ -1261,6 +1275,41 @@ mod tests {
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 2]), NO_RESOURCE);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 0, 0, 0]), BAD_PARAMETERS);
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0017, port, &[0, 1]), BAD_PARAMETERS);
+    }
+
+    #[test]
+    fn performance_monitoring_status_validates_wire_width_state_and_period() {
+        assert!(valid_performance_monitoring_status(&[0x00, 0x01, 0x00, 0x00, 0x03, 0x84]));
+        assert!(valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x07, 0x08]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x00, 0x00, 0x00, 0x03, 0x84]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x03, 0x00, 0x00, 0x03, 0x84]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x03, 0x83]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x03]));
+        assert!(!valid_performance_monitoring_status(&[0x00, 0x02, 0x00, 0x00, 0x03, 0x84, 0x00]));
+
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x01000001,
+            encoded_len: 8,
+        });
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, port, &[0x00, 0x02, 0x00, 0x00, 0x03, 0x84]),
+            NO_RESOURCE
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b1, port, &[0x00, 0x03, 0x00, 0x00, 0x03, 0x84]),
+            BAD_PARAMETERS
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, port, &[0; 128]),
+            BAD_PARAMETERS
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, port, &[0; 128]),
+            BAD_PARAMETERS
+        );
     }
 
     #[test]
