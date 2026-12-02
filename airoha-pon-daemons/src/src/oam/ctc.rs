@@ -577,6 +577,12 @@ impl CtcSession {
                 if object_is_port(object) || object_is_ponif(object) => {
                     if valid_performance_monitoring_status(value) { NO_RESOURCE } else { BAD_PARAMETERS }
                 }
+            // AlarmAdminState is an ONU-scoped six-byte value: AlarmID (u16)
+            // followed by AlarmConfig (u32). The protocol value can be valid
+            // even though this ONU has no alarm administration backend.
+            (EXTENDED_ATTRIBUTE, 0x0081) if object.is_none() => {
+                if valid_alarm_admin_state(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
             // Current/history performance counters are read-only data, not SET configuration.
             (EXTENDED_ATTRIBUTE, 0x00b2 | 0x00b3)
                 if object_is_port(object) || object_is_ponif(object) => BAD_PARAMETERS,
@@ -663,6 +669,18 @@ fn valid_performance_monitoring_status(value: &[u8]) -> bool {
     let status = u16::from_be_bytes([value[0], value[1]]);
     let period = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
     matches!(status, 0x0001 | 0x0002) && period >= 900
+}
+
+fn valid_alarm_admin_state(value: &[u8]) -> bool {
+    if value.len() != 6 {
+        return false;
+    }
+    let alarm_id = u16::from_be_bytes([value[0], value[1]]);
+    let alarm_config = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
+    // Only IDs actually observed in the captured OLT requests are admitted
+    // here; the standard reserves unknown IDs and the capture defines scope.
+    matches!(alarm_id, 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007)
+        && matches!(alarm_config, 0x0000_0001 | 0x0000_0002)
 }
 
 fn valid_fast_leave_ability(value: &[u8]) -> bool {
@@ -1059,6 +1077,55 @@ mod tests {
             outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH).count(),
             1
         );
+    }
+
+    #[test]
+    fn alarm_admin_state_valid_captured_values_are_unavailable_not_malformed() {
+        let mut session = CtcSession::new();
+        for alarm_id in [0x0002u16, 0x0003, 0x0004, 0x0005, 0x0007] {
+            for alarm_config in [1u32, 2] {
+                let mut value = alarm_id.to_be_bytes().to_vec();
+                value.extend_from_slice(&alarm_config.to_be_bytes());
+                assert_eq!(
+                    session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value),
+                    NO_RESOURCE,
+                    "valid captured AlarmID {alarm_id:#06x} config {alarm_config}"
+                );
+            }
+        }
+
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 2, 0, 0, 0, 3]),
+            BAD_PARAMETERS
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[0, 8, 0, 0, 0, 2]),
+            BAD_PARAMETERS
+        );
+        let port = Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x0100_0001,
+            encoded_len: 8,
+        };
+        assert_eq!(
+            session.set_value(
+                EXTENDED_ATTRIBUTE,
+                0x0081,
+                Some(port),
+                &[0, 2, 0, 0, 0, 2]
+            ),
+            BAD_PARAMETERS
+        );
+    }
+
+    #[test]
+    fn performance_monitoring_status_accepts_standard_minimum_period() {
+        assert!(valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x84]));
+        assert!(valid_performance_monitoring_status(&[0, 1, 0, 0, 3, 0x84]));
+        assert!(!valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x83]));
+        assert!(!valid_performance_monitoring_status(&[0, 3, 0, 0, 3, 0x84]));
+        assert!(!valid_performance_monitoring_status(&[0, 2, 0, 0, 3]));
     }
 
     #[test]
