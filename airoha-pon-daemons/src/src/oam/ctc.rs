@@ -507,20 +507,30 @@ impl CtcSession {
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
             let (first_value, first_consumed) = parse_variable_container(&data[offset..])?;
             let mut value = first_value.to_vec();
+            let mut segment_lengths = vec![first_value.len()];
             offset += first_consumed;
 
             // Consecutive VariableContainers with the same Branch/Leaf form one
-            // logical value. Reassemble before dispatching it to the attribute.
+            // logical value. Preserve segment boundaries as well as bytes because
+            // PerformanceMonitoringDataCurrent is defined as exactly 128/128/40.
             while offset + 3 <= data.len()
                 && data[offset] == branch
                 && u16::from_be_bytes([data[offset + 1], data[offset + 2]]) == leaf
             {
                 let (segment, consumed) = parse_variable_container(&data[offset..])?;
+                segment_lengths.push(segment.len());
                 value.extend_from_slice(segment);
                 offset += consumed;
             }
 
-            let result = self.set_value(branch, leaf, object, &value);
+            let result = if branch == EXTENDED_ATTRIBUTE
+                && leaf == 0x00b2
+                && segment_lengths.as_slice() != &[128, 128, 40]
+            {
+                BAD_PARAMETERS
+            } else {
+                self.set_value(branch, leaf, object, &value)
+            };
             events.push(format_variable_event(
                 "SET",
                 object,
@@ -1577,12 +1587,20 @@ mod tests {
             (128, vec![0; 128]),
             (40, vec![0; 40]),
         ]);
+        // The total length alone is insufficient: B.65 requires this exact
+        // segmentation, not arbitrary chunks that happen to add up to 296.
+        let wrong_boundaries = make_request(&[
+            (100, vec![0; 100]),
+            (100, vec![0; 100]),
+            (96, vec![0; 96]),
+        ]);
 
         let mut session = CtcSession::new();
         for (request, label) in [
             (missing_final, "missing 40-byte final segment"),
             (missing_middle, "missing one 128-byte segment"),
             (duplicate_extra, "extra duplicate 128-byte segment"),
+            (wrong_boundaries, "296 bytes with non-standard segment boundaries"),
         ] {
             let outcome = session.handle_set(&request).expect(label);
             assert_eq!(outcome.response, expected_bad_parameters, "{label}");
