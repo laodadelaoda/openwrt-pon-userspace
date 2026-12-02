@@ -1042,8 +1042,11 @@ mod tests {
     }
 
     #[test]
-    fn fec_mode_validates_four_byte_enum_before_backend_check() {
+    fn fec_ability_is_get_only_and_fec_mode_supports_get_set() {
         let mut session = CtcSession::new();
+        assert_eq!(session.get_value(STANDARD_ATTRIBUTE, 0x0139, None, &OamConfig::default()), Err(NO_RESOURCE));
+        assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x0139, None, &[0,0,0,1]), BAD_PARAMETERS);
+        assert_eq!(session.get_value(STANDARD_ATTRIBUTE, 0x013a, None, &OamConfig::default()), Err(NO_RESOURCE));
         assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,2]), NO_RESOURCE);
         assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,3]), NO_RESOURCE);
         assert_eq!(session.set_value(STANDARD_ATTRIBUTE, 0x013a, None, &[0,0,0,1]), BAD_PARAMETERS);
