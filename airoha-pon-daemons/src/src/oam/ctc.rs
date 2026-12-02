@@ -520,8 +520,7 @@ impl CtcSession {
                 Ok(config.chipset_id.to_vec()),
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => Err(NO_RESOURCE),
             (STANDARD_ATTRIBUTE, 0x0139 | 0x013a) if object.is_none() => Err(NO_RESOURCE),
-            (EXTENDED_ATTRIBUTE, 0x0007) if object.is_none() =>
-                onu_capabilities_2_response(None),
+            (EXTENDED_ATTRIBUTE, 0x0007) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0004
                 | 0x0043 | 0x0044 | 0x0046 | 0x0047) if object.is_none() => Err(NO_RESOURCE),
             (EXTENDED_ATTRIBUTE, 0x0017 | 0x0042 | 0x0045) if object_is_port(object) => Err(NO_RESOURCE),
@@ -838,42 +837,6 @@ fn valid_vlan_configuration(value: &[u8]) -> bool {
     }
 }
 
-fn onu_capabilities_2_response(value: Option<&[u8]>) -> Result<Vec<u8>, u8> {
-    match value {
-        Some(value) if valid_onu_capabilities_2(value) => Ok(value.to_vec()),
-        // No trustworthy runtime capability source is currently wired into OamConfig.
-        _ => Err(NO_RESOURCE),
-    }
-}
-
-// GB/T 37083-2018 B.11 ONUCapabilities-2:
-// 4-byte ONUType, five one-byte capability/count fields,
-// X records of (4-byte InterfaceType + 2-byte NumofPort), and
-// one-byte BatteryBackup. VariableWidth = 10 + 6*X.
-fn valid_onu_capabilities_2(value: &[u8]) -> bool {
-    if value.len() < 10 {
-        return false;
-    }
-    let interface_count = value[8] as usize;
-    if value.len() != 10 + 6 * interface_count {
-        return false;
-    }
-
-    let onu_type = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
-    if onu_type > 8 || value[4] > 1 || value[5] > 2 || !(1..=2).contains(&value[6]) {
-        return false;
-    }
-
-    for interface in value[9..9 + 6 * interface_count].chunks_exact(6) {
-        let interface_type =
-            u32::from_be_bytes([interface[0], interface[1], interface[2], interface[3]]);
-        if interface_type > 8 {
-            return false;
-        }
-    }
-
-    value[value.len() - 1] <= 1
-}
 
 fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str> {
     if data.len() < 4 { return Err("CTC SET VariableContainer header is truncated"); }
@@ -1889,27 +1852,25 @@ mod tests {
     }
 
 
-    #[test]
-    fn onu_capabilities_2_uses_standard_b11_layout_and_rejects_captured_15_byte_value() {
-        let valid = [
-            0, 0, 0, 0, // ONUType
-            0, // MultiLLID
-            0, // ProtectionType
-            1, // NumofPONIF
-            0, // NumofSlot
-            1, // NumofInterfaceType
-            0, 0, 0, 0, // InterfaceType (GE)
-            0, 4, // NumofPort
-            0, // BatteryBackup
-        ];
-        assert!(valid_onu_capabilities_2(&valid));
 
-        let captured = [0x0f, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1];
-        assert!(!valid_onu_capabilities_2(&captured));
-        assert!(!valid_onu_capabilities_2(&valid[..15]));
-        assert_eq!(onu_capabilities_2_response(None), Err(NO_RESOURCE));
-        assert_eq!(onu_capabilities_2_response(Some(&captured)), Err(NO_RESOURCE));
-        assert_eq!(onu_capabilities_2_response(Some(&valid)), Ok(valid.to_vec()));
+    #[test]
+    fn onu_capabilities_2_get_reports_unavailable_without_runtime_capability_source() {
+        let mut session = CtcSession::new();
+        let result = session
+            .handle_get(
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x07, 0],
+                &OamConfig::default(),
+                [0; 6],
+            )
+            .expect("well-formed ONUCapabilities-2 GET");
+
+        // The captured VariableContainer length byte (0x0f) is framing,
+        // not part of the 15-byte attribute value. Until a trustworthy
+        // runtime capability source is available, do not synthesize a value.
+        assert_eq!(
+            result.response,
+            [EXTENDED_ATTRIBUTE, 0x00, 0x07, NO_RESOURCE, 0]
+        );
     }
 
     #[test]
