@@ -677,9 +677,10 @@ fn valid_alarm_admin_state(value: &[u8]) -> bool {
     }
     let alarm_id = u16::from_be_bytes([value[0], value[1]]);
     let alarm_config = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
-    // GB/T 37083-2018 Table 31 defines AlarmID 0x0001..0x000d and
-    // 0x0101..0x011c; the intervening/reserved IDs are not valid.
-    matches!(alarm_id, 0x0001..=0x000d | 0x0101..=0x011c)
+    // This handler is for ONU-scoped alarms, which carry no object-index TLV.
+    // PONIF-scoped AlarmIDs require a PONIF instance and are outside the
+    // captured requests handled by this branch.
+    matches!(alarm_id, 0x0001..=0x000d)
         && matches!(alarm_config, 0x0000_0001 | 0x0000_0002)
 }
 
@@ -1107,8 +1108,8 @@ mod tests {
             NO_RESOURCE
         );
         assert_eq!(
-            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[1, 0x1c, 0, 0, 0, 1]),
-            NO_RESOURCE
+            session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &[1, 0x01, 0, 0, 0, 1]),
+            BAD_PARAMETERS
         );
         let port = Object {
             branch: OBJECT_BRANCH,
