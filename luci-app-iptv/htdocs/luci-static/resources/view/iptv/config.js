@@ -22,7 +22,7 @@ return view.extend({
 		var m, s, o, currentPort, lanPorts;
 
 		m = new form.Map('iptv', _('IPTV'),
-			_('Bind one LAN port to the operator IPTV VLAN. Applying the configuration removes the selected port from br-lan.'));
+			_('Nokia XG-040G-MD default: LAN2 is dedicated to IPTV; LAN1, LAN3 and LAN4 remain in the Internet LAN bridge. Applying the configuration removes only the selected IPTV port from br-lan.'));
 
 		s = m.section(form.NamedSection, 'config', 'iptv');
 		s.anonymous = true;
@@ -40,13 +40,15 @@ return view.extend({
 		}).sort();
 
 		o = s.option(form.ListValue, 'lan_port', _('IPTV LAN port'),
-			_('The selected port is dedicated to the set-top box.'));
+			_('Default is LAN2. Only this port is moved to the IPTV bridge; other LAN ports retain their existing Internet bridge membership.'));
 		o.rmempty = false;
 		lanPorts.forEach(function(name) {
 			o.value(name);
 		});
 		if (currentPort && lanPorts.indexOf(currentPort) < 0)
 			o.value(currentPort);
+		else if (!currentPort && lanPorts.indexOf('lan2') >= 0)
+			o.default = 'lan2';
 		o.depends('enabled', '1');
 
 		o = s.option(form.Value, 'uplink', _('Uplink device'),
