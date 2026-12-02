@@ -1116,15 +1116,15 @@ mod tests {
             index: 0x0100_0001,
             encoded_len: 8,
         };
-        assert_eq!(
-            session.set_value(
-                EXTENDED_ATTRIBUTE,
-                0x0081,
-                Some(port),
-                &[0, 2, 0, 0, 0, 2]
-            ),
-            BAD_PARAMETERS
-        );
+        for alarm_id in [0x0003u16, 0x0004] {
+            let mut value = alarm_id.to_be_bytes().to_vec();
+            value.extend_from_slice(&2u32.to_be_bytes());
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value),
+                BAD_PARAMETERS,
+                "ONU-scoped AlarmID {alarm_id:#06x} must not carry a Port instance"
+            );
+        }
     }
 
     #[test]
