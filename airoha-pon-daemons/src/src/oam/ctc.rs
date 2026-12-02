@@ -375,7 +375,7 @@ impl CtcSession {
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
             let (query_value, consumed) = if branch == EXTENDED_ATTRIBUTE
-                && matches!(leaf, 0x0041 | 0x0044)
+                && matches!(leaf, 0x0041 | 0x0044 | 0x0081)
             {
                 let (value, consumed) = parse_variable_container(&data[offset..])?;
                 (Some(value), consumed)
@@ -383,6 +383,17 @@ impl CtcSession {
                 (None, 3)
             };
             let value = match (branch, leaf, object, query_value) {
+                // GB/T 37083-2018 B.2.4: AlarmAdminState GET is keyed by the
+                // same six-byte AlarmID + AlarmConfig VariableContainer as SET.
+                // The current stack has no alarm-state backend, so a valid query
+                // is unavailable (0x87), not malformed (0x86).
+                (EXTENDED_ATTRIBUTE, 0x0081, object, Some(value)) => {
+                    if valid_alarm_admin_state(object, value) {
+                        Err(NO_RESOURCE)
+                    } else {
+                        Err(BAD_PARAMETERS)
+                    }
+                }
                 (EXTENDED_ATTRIBUTE, 0x0041, Some(port), Some(value))
                     if object_is_port(Some(port)) =>
                 {
@@ -1288,6 +1299,87 @@ mod tests {
             assert!(outcome.events.iter().any(|event| event.contains("result=0x87")),
                 "{description}: expected a valid-but-unavailable result");
         }
+    }
+
+    #[test]
+    fn alarm_admin_state_get_uses_the_six_byte_keyed_variable_container() {
+        let mut session = CtcSession::new();
+
+        let requests: [(&[u8], &[u8], &str); 7] = [
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x02, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0002",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x03, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0003",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x04, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0004",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x05, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0005",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x07, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0007",
+            ),
+            (
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06,
+                    0x03, 0x02, 0, 0, 0, 2, 0,
+                ],
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0,
+                ],
+                "Port-set AlarmID 0x0302",
+            ),
+            (
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06,
+                    0x03, 0x04, 0, 0, 0, 2, 0,
+                ],
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0,
+                ],
+                "Port-set AlarmID 0x0304",
+            ),
+        ];
+
+        for (request, expected, description) in requests {
+            let outcome = session
+                .handle_get(request, &OamConfig::default(), [0; 6])
+                .unwrap_or_else(|error| panic!("{description}: {error}"));
+            assert_eq!(outcome.response, expected, "{description}");
+            assert!(outcome.events.iter().any(|event| event.contains("result=0x87")),
+                "{description}: expected a valid-but-unavailable result");
+        }
+
+        let malformed = [
+            EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x02, 0, 0, 0, 3, 0,
+        ];
+        let outcome = session
+            .handle_get(&malformed, &OamConfig::default(), [0; 6])
+            .expect("well-framed GET with invalid AlarmConfig");
+        assert_eq!(
+            outcome.response,
+            [EXTENDED_ATTRIBUTE, 0x00, 0x81, BAD_PARAMETERS, 0]
+        );
     }
 
     #[test]
