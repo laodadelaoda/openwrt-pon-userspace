@@ -543,7 +543,18 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x00a4) if object.is_none() => {
                 if value.len() == 4 { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => NO_RESOURCE,
+            // GB/T 37083-2018 B.29/B.30: validate the VLAN mode-specific
+            // VariableContainer before reporting backend availability. Transparent
+            // mode is already the active default; other valid modes need a backend.
+            (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => {
+                if !valid_vlan_configuration(value) {
+                    BAD_PARAMETERS
+                } else if value == [0x00] {
+                    RESULT_OK
+                } else {
+                    NO_RESOURCE
+                }
+            },
             // GB/T 37083-2018 Table 10 defines PortLoopDetect on Port objects.
             // Its four-byte state is 0x00000001 (disabled) or 0x00000002 (enabled).
             (EXTENDED_ATTRIBUTE, 0x0017) if object_is_port(object) => {
@@ -780,6 +791,74 @@ fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
             _ => false,
         }
     })
+}
+
+
+fn valid_vlan_configuration(value: &[u8]) -> bool {
+    let Some(mode) = value.first().copied() else {
+        return false;
+    };
+
+    match mode {
+        0x00 => value.len() == 1,
+        0x01 => value.len() == 5,
+        0x02 => value.len() >= 5 && (value.len() - 5) % 8 == 0,
+        0x03 => {
+            if value.len() < 7 {
+                return false;
+            }
+            let table_count = u16::from_be_bytes([value[5], value[6]]) as usize;
+            let mut offset = 7usize;
+            for _ in 0..table_count {
+                if offset + 2 > value.len() {
+                    return false;
+                }
+                let aggregated_count =
+                    u16::from_be_bytes([value[offset], value[offset + 1]]) as usize;
+                offset += 2;
+                let table_len = 4usize.saturating_add(aggregated_count.saturating_mul(4));
+                let Some(end) = offset.checked_add(table_len) else {
+                    return false;
+                };
+                if end > value.len() {
+                    return false;
+                }
+                offset = end;
+            }
+            offset == value.len()
+        }
+        0x04 => value.len() >= 5 && (value.len() - 5) % 4 == 0,
+        _ => false,
+    }
+}
+
+// GB/T 37083-2018 B.11 ONUCapabilities-2:
+// 4-byte ONUType, four one-byte capability/count fields,
+// X records of (4-byte InterfaceType + 2-byte NumofPort), and
+// one-byte BatteryBackup. VariableWidth = 10 + 6*X.
+fn valid_onu_capabilities_2(value: &[u8]) -> bool {
+    if value.len() < 10 {
+        return false;
+    }
+    let interface_count = value[8] as usize;
+    if value.len() != 10 + 6 * interface_count {
+        return false;
+    }
+
+    let onu_type = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
+    if onu_type > 8 || value[4] > 1 || value[5] > 2 || !(1..=2).contains(&value[6]) {
+        return false;
+    }
+
+    for interface in value[9..9 + 6 * interface_count].chunks_exact(6) {
+        let interface_type =
+            u32::from_be_bytes([interface[0], interface[1], interface[2], interface[3]]);
+        if interface_type > 8 {
+            return false;
+        }
+    }
+
+    value[value.len() - 1] <= 1
 }
 
 fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str> {
@@ -1749,6 +1828,56 @@ mod tests {
         });
         assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, 0x0002, port, &config), Err(BAD_PARAMETERS));
         assert_eq!(session.get_value(EXTENDED_ATTRIBUTE, 0x0003, port, &config), Err(BAD_PARAMETERS));
+    }
+
+
+    #[test]
+    fn onu_capabilities_2_uses_standard_b11_layout_and_rejects_captured_15_byte_value() {
+        let valid = [
+            0, 0, 0, 0, // ONUType
+            0, // MultiLLID
+            0, // ProtectionType
+            1, // NumofPONIF
+            0, // NumofSlot
+            1, // NumofInterfaceType
+            0, 0, 0, 0, // InterfaceType (GE)
+            0, 4, // NumofPort
+            0, // BatteryBackup
+        ];
+        assert!(valid_onu_capabilities_2(&valid));
+
+        let captured = [0x0f, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1];
+        assert!(!valid_onu_capabilities_2(&captured));
+        assert!(!valid_onu_capabilities_2(&valid[..15]));
+    }
+
+    #[test]
+    fn port_vlan_configuration_validates_mode_specific_structure() {
+        assert!(valid_vlan_configuration(&[0x00]));
+        assert!(!valid_vlan_configuration(&[0x01]));
+        assert!(valid_vlan_configuration(&[0x01, 0, 0, 0, 1]));
+        assert!(valid_vlan_configuration(&[0x02, 0, 0, 0, 1]));
+        assert!(!valid_vlan_configuration(&[0x02, 0, 0, 0, 1, 0]));
+        assert!(valid_vlan_configuration(&[0x04, 0, 0, 0, 1, 0, 0, 0, 2]));
+        assert!(!valid_vlan_configuration(&[0x05]));
+        assert!(valid_vlan_configuration(&[
+            0x03, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3,
+        ]));
+        assert!(!valid_vlan_configuration(&[
+            0x03, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 2,
+        ]));
+
+        let mut session = CtcSession::new();
+        let port = Some(Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x0100_0001,
+            encoded_len: 8,
+        });
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x00]), RESULT_OK);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x01]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x01, 0, 0, 0, 1]), NO_RESOURCE);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, LEAF_VLAN, port, &[0x05]), BAD_PARAMETERS);
     }
 
 }
