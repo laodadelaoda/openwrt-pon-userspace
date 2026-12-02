@@ -583,11 +583,11 @@ impl CtcSession {
                 if object_is_port(object) || object_is_ponif(object) => {
                     if valid_performance_monitoring_status(value) { NO_RESOURCE } else { BAD_PARAMETERS }
                 }
-            // AlarmAdminState is an ONU-scoped six-byte value: AlarmID (u16)
-            // followed by AlarmConfig (u32). The protocol value can be valid
-            // even though this ONU has no alarm administration backend.
-            (EXTENDED_ATTRIBUTE, 0x0081) if object.is_none() => {
-                if valid_alarm_admin_state(value) { NO_RESOURCE } else { BAD_PARAMETERS }
+            // AlarmAdminState carries a six-byte AlarmID + AlarmConfig value.
+            // Table 31 determines the object scope for each AlarmID: ONU alarms
+            // use no instance TLV; Ethernet-port alarms use a Port instance.
+            (EXTENDED_ATTRIBUTE, 0x0081) => {
+                if valid_alarm_admin_state(object, value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
             // Current/history performance counters are read-only data, not SET configuration.
             (EXTENDED_ATTRIBUTE, 0x00b2 | 0x00b3)
@@ -677,16 +677,24 @@ fn valid_performance_monitoring_status(value: &[u8]) -> bool {
     matches!(status, 0x0001 | 0x0002) && period >= 900
 }
 
-fn valid_alarm_admin_state(value: &[u8]) -> bool {
+fn valid_alarm_admin_state(object: Option<Object>, value: &[u8]) -> bool {
     if value.len() != 6 {
         return false;
     }
     let alarm_id = u16::from_be_bytes([value[0], value[1]]);
     let alarm_config = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
-    // Table 31 defines ONU-scoped IDs 0x0001..0x0007 and 0x0009..0x000d.
-    // ID 0x0008 is reserved. PONIF-scoped IDs require a PONIF instance TLV.
-    matches!(alarm_id, 0x0001..=0x0007 | 0x0009..=0x000d)
-        && matches!(alarm_config, 0x0000_0001 | 0x0000_0002)
+    if !matches!(alarm_config, 0x0000_0001 | 0x0000_0002) {
+        return false;
+    }
+
+    match alarm_id {
+        // ONU alarms captured from the OLT; ID 0x0008 is reserved.
+        0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0007 => object.is_none(),
+        // Table 31 classifies these as Ethernet Port alarms.
+        0x0302 | 0x0304 => object_is_port(object),
+        // Do not infer support for uncaptured alarm IDs or scopes.
+        _ => false,
+    }
 }
 
 fn valid_fast_leave_ability(value: &[u8]) -> bool {
@@ -1119,16 +1127,30 @@ mod tests {
         let port = Object {
             branch: OBJECT_BRANCH,
             leaf: OBJECT_LEAF_PORT,
-            index: 0x0100_0001,
+            index: 0x0100_ffff,
             encoded_len: 8,
         };
-        for alarm_id in [0x0003u16, 0x0004] {
+        for alarm_id in [0x0302u16, 0x0304] {
+            let mut value = alarm_id.to_be_bytes().to_vec();
+            value.extend_from_slice(&2u32.to_be_bytes());
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value),
+                NO_RESOURCE,
+                "captured Port AlarmID {alarm_id:#06x} is well-formed but lacks a backend"
+            );
+            assert_eq!(
+                session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value),
+                BAD_PARAMETERS,
+                "Port AlarmID {alarm_id:#06x} requires a Port instance"
+            );
+        }
+        for alarm_id in [0x0002u16, 0x0003, 0x0004, 0x0005, 0x0007] {
             let mut value = alarm_id.to_be_bytes().to_vec();
             value.extend_from_slice(&2u32.to_be_bytes());
             assert_eq!(
                 session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value),
                 BAD_PARAMETERS,
-                "ONU-scoped AlarmID {alarm_id:#06x} must not carry a Port instance"
+                "ONU AlarmID {alarm_id:#06x} must not carry a Port instance"
             );
         }
     }
