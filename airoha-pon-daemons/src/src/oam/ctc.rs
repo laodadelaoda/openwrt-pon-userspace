@@ -625,12 +625,15 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0081) => {
                 if valid_alarm_admin_state(object, value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            // Current counters (0x00b2) support an empty SET VariableContainer
-            // to reset the selected Port/PONIF counters. No EPON counter-reset
-            // backend is available yet, so a valid reset request returns 0x87.
+            // GB/T 37083-2018 B.65: reset current counters with a 128-byte
+            // all-zero value. No EPON counter-reset backend is available yet.
             (EXTENDED_ATTRIBUTE, 0x00b2)
                 if object_is_port(object) || object_is_ponif(object) => {
-                    if value.is_empty() { NO_RESOURCE } else { BAD_PARAMETERS }
+                    if value.len() == 128 && value.iter().all(|byte| *byte == 0) {
+                        NO_RESOURCE
+                    } else {
+                        BAD_PARAMETERS
+                    }
                 }
             // Historical counters (0x00b3) are GET-only.
             (EXTENDED_ATTRIBUTE, 0x00b3)
@@ -1316,15 +1319,17 @@ mod tests {
                 BAD_PARAMETERS
             );
             assert_eq!(
-                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[]),
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 128]),
                 NO_RESOURCE,
-                "current-counter reset is valid but has no EPON backend"
+                "128-byte all-zero current-counter reset is valid but has no EPON backend"
             );
-            assert_eq!(
-                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0]),
-                BAD_PARAMETERS,
-                "current-counter reset request must have an empty value"
-            );
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[]), BAD_PARAMETERS);
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0]), BAD_PARAMETERS);
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 127]), BAD_PARAMETERS);
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 129]), BAD_PARAMETERS);
+            let mut nonzero_reset = [0u8; 128];
+            nonzero_reset[127] = 1;
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &nonzero_reset), BAD_PARAMETERS);
             assert_eq!(
                 session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, Some(object), &[]),
                 BAD_PARAMETERS,
@@ -1743,7 +1748,7 @@ mod tests {
         );
         assert_eq!(
             session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, port, &[0; 128]),
-            BAD_PARAMETERS
+            NO_RESOURCE
         );
         assert_eq!(
             session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, port, &[0; 128]),
