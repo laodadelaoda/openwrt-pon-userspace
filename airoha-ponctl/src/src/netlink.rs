@@ -582,6 +582,10 @@ mod optical_diagnostics_tests {
         assert_eq!(decode_optical_diagnostics(&snapshot), None);
 
         let mut snapshot = valid_snapshot();
+        snapshot.get_mut("frontend").unwrap().insert("error".into(), Value::Integer(-5));
+        assert_eq!(decode_optical_diagnostics(&snapshot), None);
+
+        let mut snapshot = valid_snapshot();
         snapshot.get_mut("frontend").unwrap().remove("rx_power_8472");
         assert_eq!(decode_optical_diagnostics(&snapshot), None);
 

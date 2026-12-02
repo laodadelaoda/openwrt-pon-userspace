@@ -21,6 +21,7 @@ pub struct OamConfig {
     pub ge_ports: u8,
     pub active_serial_number: Option<[u8; 8]>,
     pub active_optical_diagnostics: Option<[u8; 10]>,
+    pub active_optical_diagnostics_unavailable_reason: Option<String>,
 }
 
 impl Default for OamConfig {
@@ -41,6 +42,7 @@ impl Default for OamConfig {
             ge_ports: 4,
             active_serial_number: None,
             active_optical_diagnostics: None,
+            active_optical_diagnostics_unavailable_reason: None,
         }
     }
 }
