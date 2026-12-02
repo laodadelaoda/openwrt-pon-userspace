@@ -1410,11 +1410,26 @@ mod tests {
             ),
         ];
 
+        let config = OamConfig { ge_ports: 4, ..OamConfig::default() };
         for (request, expected, description) in requests {
             let outcome = session
-                .handle_get(request, &OamConfig::default(), [0; 6])
+                .handle_get(request, &config, [0; 6])
                 .unwrap_or_else(|error| panic!("{description}: {error}"));
-            assert_eq!(outcome.response, expected, "{description}");
+            let expected_response = if description.starts_with("Port-set") {
+                let mut expanded = Vec::new();
+                for port_number in 1..=4u32 {
+                    expanded.extend_from_slice(&[
+                        OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                        0x01, 0x00, 0x00, port_number as u8,
+                        EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE,
+                    ]);
+                }
+                expanded.push(0);
+                expanded
+            } else {
+                expected.to_vec()
+            };
+            assert_eq!(outcome.response, expected_response, "{description}");
             assert!(outcome.events.iter().any(|event| event.contains("result=0x87")),
                 "{description}: expected a valid-but-unavailable result");
         }
@@ -1614,7 +1629,7 @@ mod tests {
         truncated.extend_from_slice(&[0; 128]);
         truncated.extend_from_slice(&[EXTENDED_ATTRIBUTE, 0, 0xb2, 40]);
         truncated.extend_from_slice(&[0; 39]);
-        truncated.push(0);
+        // Do not append the PDU terminator: it would become the 40th value byte.
         assert!(
             session.handle_set(&truncated).is_err(),
             "a 40-byte segment truncated to 39 bytes must fail framing"
