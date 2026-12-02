@@ -215,7 +215,8 @@ fn status_json(inner: &Inner) -> String {
             "\"authentication_status\":{},\"authentication_failure\":{},",
             "\"ctc_get_requests\":{},\"ctc_set_requests\":{},",
             "\"ctc_unsupported_requests\":{},\"vlan_object\":{},\"vlan_mode\":{},",
-            "\"vlan_ids\":[{}],\"event_sequence\":{}}}"
+            "\"vlan_ids\":[{}],\"multicast_vlan_map\":[{}],",
+            "\"multicast_config_status\":{},\"event_sequence\":{}}}"
         ),
         CONTROL_PROTOCOL_VERSION,
         json_string(&inner.interface),
