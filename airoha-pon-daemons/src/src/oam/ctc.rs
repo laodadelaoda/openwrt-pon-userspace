@@ -526,7 +526,7 @@ impl CtcSession {
                 if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
-            // ONU MAC Aging Time is a global four-byte value; zero disables aging.
+            // Profile A ONU MAC Aging Time is a global four-byte value; zero disables aging.
             // A valid request remains unavailable until an EPON MAC aging backend exists.
             (EXTENDED_ATTRIBUTE, 0x00a4) if object.is_none() => {
                 if value.len() == 4 { NO_RESOURCE } else { BAD_PARAMETERS }
@@ -590,7 +590,7 @@ impl CtcSession {
                 }
             // AlarmAdminState carries a six-byte AlarmID + AlarmConfig value.
             // Table 31 determines the object scope for each AlarmID: ONU alarms
-            // use no instance TLV; Ethernet-port alarms use a Port instance.
+            // use no instance TLV; PONIF and Ethernet-port alarms use their respective instances.
             (EXTENDED_ATTRIBUTE, 0x0081) => {
                 if valid_alarm_admin_state(object, value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
