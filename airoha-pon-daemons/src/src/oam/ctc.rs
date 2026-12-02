@@ -902,6 +902,7 @@ fn valid_object_index(leaf: u16, index: u32) -> bool {
 
 fn object_is_port(object: Option<Object>) -> bool {
     object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT
+        && object.index != 0xffff_ffff
         && valid_object_index(object.leaf, object.index))
 }
 
