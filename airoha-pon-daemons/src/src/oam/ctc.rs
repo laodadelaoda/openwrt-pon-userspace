@@ -1082,9 +1082,12 @@ mod tests {
     }
 
     #[test]
-    fn vlan_set_is_not_acknowledged_without_a_data_path_backend() {
+    fn valid_vlan_set_is_not_acknowledged_without_a_data_path_backend() {
         let mut session = CtcSession::new();
-        let request = [OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1, EXTENDED_ATTRIBUTE, 0, 0x21, 1, 0, 0];
+        let request = [
+            OBJECT_BRANCH, 0, 1, 4, 1, 0, 0, 1,
+            EXTENDED_ATTRIBUTE, 0, 0x21, 5, 0x01, 0, 0, 0, 1, 0,
+        ];
         let outcome = session.handle_set(&request).expect("well-formed VLAN SET");
         assert_eq!(outcome.events.len(), 1);
         assert!(outcome.events[0].contains("result=0x87"));
@@ -1205,7 +1208,7 @@ mod tests {
         let outcome = session.handle_set(&request).expect("segmented variable in object scope");
         assert_eq!(outcome.events.len(), 1);
         assert!(outcome.events[0].contains("object=0x37:0x0001:0x01000001"));
-        assert!(outcome.events[0].contains("length=2 result=0x87 value=aabb"));
+        assert!(outcome.events[0].contains("length=2 result=0x86 value=aabb"));
         assert_eq!(
             outcome.response.iter().filter(|byte| **byte == OBJECT_BRANCH).count(),
             1
