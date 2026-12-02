@@ -1062,30 +1062,36 @@ mod tests {
     }
 
     #[test]
-    fn optical_diagnosis_get_returns_only_live_ten_byte_ddmi_data() {
-        let session = CtcSession::new();
+    fn optical_diagnosis_get_returns_live_ten_byte_ddmi_in_ctc_response() {
+        let mut session = CtcSession::new();
         let mut config = OamConfig::default();
         let expected = [0x1e, 0x91, 0x80, 0xab, 0x10, 0xca, 0x57, 0xfa, 0x00, 0x76];
         config.active_optical_diagnostics = Some(expected);
+
+        // CTC c7/0005 is a global attribute: the GET carries no object instance.
+        let result = session
+            .handle_get(&[EXTENDED_ATTRIBUTE, 0x00, LEAF_OPTICAL_DIAG as u8, 0], &config, [0; 6])
+            .expect("valid CTC optical-diagnostics GET");
         assert_eq!(
-            session.get_value(EXTENDED_ATTRIBUTE, LEAF_OPTICAL_DIAG, None, &config).unwrap(),
-            expected
+            result.response,
+            [EXTENDED_ATTRIBUTE, 0x00, LEAF_OPTICAL_DIAG as u8, 10,
+             0x1e, 0x91, 0x80, 0xab, 0x10, 0xca, 0x57, 0xfa, 0x00, 0x76, 0]
         );
 
         config.active_optical_diagnostics = None;
-        assert_eq!(
-            session.get_value(EXTENDED_ATTRIBUTE, LEAF_OPTICAL_DIAG, None, &config),
-            Err(NO_RESOURCE)
-        );
-        assert_eq!(
-            session.get_value(
-                EXTENDED_ATTRIBUTE,
-                LEAF_OPTICAL_DIAG,
-                Some(Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PONIF, index: 0, encoded_len: 8 }),
-                &config
-            ),
-            Err(BAD_PARAMETERS)
-        );
+        let unavailable = session
+            .handle_get(&[EXTENDED_ATTRIBUTE, 0x00, LEAF_OPTICAL_DIAG as u8, 0], &config, [0; 6])
+            .expect("well-formed GET without valid frontend telemetry");
+        assert!(unavailable.events[0].contains("result=0x87"));
+
+        let wrong_object = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0x00, LEAF_OPTICAL_DIAG as u8, 0,
+        ];
+        let invalid = session
+            .handle_get(&wrong_object, &config, [0; 6])
+            .expect("well-formed GET with unsupported object scope");
+        assert!(invalid.events[0].contains("result=0x86"));
     }
 
     #[test]
