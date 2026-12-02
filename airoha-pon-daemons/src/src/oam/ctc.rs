@@ -382,13 +382,11 @@ impl CtcSession {
             } else {
                 (None, 3)
             };
-            let value = match (branch, leaf, object, query_value) {
+            let get_value = |current_object| match (branch, leaf, current_object, query_value) {
                 // GB/T 37083-2018 B.2.4: AlarmAdminState GET is keyed by the
                 // same six-byte AlarmID + AlarmConfig VariableContainer as SET.
-                // The current stack has no alarm-state backend, so a valid query
-                // is unavailable (0x87), not malformed (0x86).
-                (EXTENDED_ATTRIBUTE, 0x0081, object, Some(value)) => {
-                    if valid_alarm_admin_state(object, value) {
+                (EXTENDED_ATTRIBUTE, 0x0081, current_object, Some(value)) => {
+                    if valid_alarm_admin_state(current_object, value) {
                         Err(NO_RESOURCE)
                     } else {
                         Err(BAD_PARAMETERS)
@@ -409,36 +407,66 @@ impl CtcSession {
                     }
                 }
                 _ if query_value.is_some() => Err(BAD_PARAMETERS),
-                _ => self.get_value(branch, leaf, object, config),
+                _ => self.get_value(branch, leaf, current_object, config),
             };
-            if object.is_some() && !object_written {
-                encode_object(&mut response, object.expect("object was checked"));
-                object_written = true;
-            }
-            match value {
-                Ok(value) => {
-                    events.push(format_variable_event(
-                        "GET",
-                        object,
-                        branch,
-                        leaf,
-                        value.len(),
-                        RESULT_OK,
-                        None,
-                    ));
-                    encode_data_tlv(&mut response, branch, leaf, &value);
-                }
-                Err(code) => {
-                    events.push(format_variable_event(
-                        "GET", object, branch, leaf, 0, code, None,
-                    ));
-                    // Keep the standardized 0x87 response while recording why DDMI is unavailable.
-                    if branch == EXTENDED_ATTRIBUTE && leaf == LEAF_OPTICAL_DIAG {
-                        if let Some(reason) = config.active_optical_diagnostics_unavailable_reason.as_deref() {
-                            events.push(format!("CTC DDMI GET unavailable: {reason}"));
+
+            // A Port-set object (slot 1, all user ports) and the Extended Get
+            // all-ports selector are requests over a collection, not a physical
+            // Port instance. Return one independently scoped result per port.
+            let expand_ports = object.is_some_and(|item|
+                object_is_port_collection(item) || object_is_all_ports(item));
+            if expand_ports {
+                for port_number in 1..=config.ge_ports {
+                    let port = Object {
+                        branch: OBJECT_BRANCH,
+                        leaf: OBJECT_LEAF_PORT,
+                        index: 0x0100_0000 | u32::from(port_number),
+                        encoded_len: 8,
+                    };
+                    let value = get_value(Some(port));
+                    match value {
+                        Ok(value) => {
+                            events.push(format_variable_event(
+                                "GET", Some(port), branch, leaf, value.len(), RESULT_OK, None,
+                            ));
+                            encode_object(&mut response, port);
+                            encode_data_tlv(&mut response, branch, leaf, &value);
+                        }
+                        Err(code) => {
+                            events.push(format_variable_event(
+                                "GET", Some(port), branch, leaf, 0, code, None,
+                            ));
+                            encode_object(&mut response, port);
+                            encode_result_tlv(&mut response, branch, leaf, code);
                         }
                     }
-                    encode_result_tlv(&mut response, branch, leaf, code);
+                }
+                object_written = true;
+            } else {
+                let value = get_value(object);
+                if object.is_some() && !object_written {
+                    encode_object(&mut response, object.expect("object was checked"));
+                    object_written = true;
+                }
+                match value {
+                    Ok(value) => {
+                        events.push(format_variable_event(
+                            "GET", object, branch, leaf, value.len(), RESULT_OK, None,
+                        ));
+                        encode_data_tlv(&mut response, branch, leaf, &value);
+                    }
+                    Err(code) => {
+                        events.push(format_variable_event(
+                            "GET", object, branch, leaf, 0, code, None,
+                        ));
+                        // Keep the standardized 0x87 response while recording why DDMI is unavailable.
+                        if branch == EXTENDED_ATTRIBUTE && leaf == LEAF_OPTICAL_DIAG {
+                            if let Some(reason) = config.active_optical_diagnostics_unavailable_reason.as_deref() {
+                                events.push(format!("CTC DDMI GET unavailable: {reason}"));
+                            }
+                        }
+                        encode_result_tlv(&mut response, branch, leaf, code);
+                    }
                 }
             }
             offset += consumed;
@@ -860,9 +888,12 @@ fn parse_variable_container(data: &[u8]) -> Result<(&[u8], usize), &'static str>
 
 fn valid_object_index(leaf: u16, index: u32) -> bool {
     match leaf {
-        OBJECT_LEAF_PORT => (index >> 24) == 0x01
-            && (index & 0x00ff_0000) == 0
-            && matches!(index & 0xffff, 1..=255 | 0xffff),
+        OBJECT_LEAF_PORT => {
+            index == 0xffff_ffff
+                || ((index >> 24) == 0x01
+                    && (index & 0x00ff_0000) == 0
+                    && matches!(index & 0xffff, 1..=255 | 0xffff))
+        },
         OBJECT_LEAF_LLID => index <= 0x0000_ffff,
         OBJECT_LEAF_PONIF => index <= 1,
         _ => false,
@@ -872,6 +903,14 @@ fn valid_object_index(leaf: u16, index: u32) -> bool {
 fn object_is_port(object: Option<Object>) -> bool {
     object.is_some_and(|object| object.leaf == OBJECT_LEAF_PORT
         && valid_object_index(object.leaf, object.index))
+}
+
+fn object_is_port_collection(object: Object) -> bool {
+    object.leaf == OBJECT_LEAF_PORT && object.index == 0x0100_ffff
+}
+
+fn object_is_all_ports(object: Object) -> bool {
+    object.leaf == OBJECT_LEAF_PORT && object.index == 0xffff_ffff
 }
 
 fn object_is_ponif(object: Option<Object>) -> bool {
@@ -1817,6 +1856,57 @@ mod tests {
         let outcome = session.handle_set(&request).expect("two segments of one variable");
         assert_eq!(outcome.events.len(), 1);
         assert!(outcome.events[0].contains("length=5 result=0x86 value=aabbccddee"));
+    }
+
+    #[test]
+    fn port_collection_and_extended_all_ports_get_expand_to_individual_instances() {
+        let mut session = CtcSession::new();
+        let config = OamConfig { ge_ports: 4, ..OamConfig::default() };
+
+        for index in [0x0100_ffffu32, 0xffff_ffffu32] {
+            let request = [
+                OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                (index >> 24) as u8, (index >> 16) as u8,
+                (index >> 8) as u8, index as u8,
+                EXTENDED_ATTRIBUTE, 0x00, 0x17, 0x00,
+                0x00,
+            ];
+            let mut expected = Vec::new();
+            for port_number in 1..=4u32 {
+                expected.extend_from_slice(&[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0x00, port_number as u8,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x17, NO_RESOURCE,
+                ]);
+            }
+            expected.push(0);
+
+            let outcome = session
+                .handle_get(&request, &config, [0; 6])
+                .expect("valid Port collection GET");
+            assert_eq!(outcome.response, expected, "selector {index:#010x}");
+            assert_eq!(outcome.events.len(), 4);
+            for (position, event) in outcome.events.iter().enumerate() {
+                assert!(event.contains(&format!("object=0x37:0x0001:0x010000{:02x}", position + 1)));
+                assert!(event.contains("result=0x87"));
+            }
+        }
+
+        // 0xffffffff is an Extended Get selector only; it is not a SET object.
+        let invalid_set = [
+            OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+            0xff, 0xff, 0xff, 0xff,
+            EXTENDED_ATTRIBUTE, 0x00, 0x17, 0x04, 0, 0, 0, 2, 0,
+        ];
+        let set = session.handle_set(&invalid_set).expect("well-framed all-ports SET");
+        assert_eq!(
+            set.response,
+            [
+                OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                0xff, 0xff, 0xff, 0xff,
+                EXTENDED_ATTRIBUTE, 0x00, 0x17, BAD_PARAMETERS, 0,
+            ]
+        );
     }
 
     #[test]
