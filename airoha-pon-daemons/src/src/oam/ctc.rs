@@ -625,11 +625,12 @@ impl CtcSession {
             (EXTENDED_ATTRIBUTE, 0x0081) => {
                 if valid_alarm_admin_state(object, value) { NO_RESOURCE } else { BAD_PARAMETERS }
             }
-            // GB/T 37083-2018 B.65: reset current counters with a 128-byte
-            // all-zero value. No EPON counter-reset backend is available yet.
+            // GB/T 37083-2018 B.65: three consecutive VariableContainers
+            // (128 + 128 + 40 bytes) form the 296-byte current-counter value.
+            // A valid all-zero reset has no EPON counter-reset backend yet.
             (EXTENDED_ATTRIBUTE, 0x00b2)
                 if object_is_port(object) || object_is_ponif(object) => {
-                    if value.len() == 128 && value.iter().all(|byte| *byte == 0) {
+                    if value.len() == 296 && value.iter().all(|byte| *byte == 0) {
                         NO_RESOURCE
                     } else {
                         BAD_PARAMETERS
@@ -1318,16 +1319,25 @@ mod tests {
                 BAD_PARAMETERS
             );
             assert_eq!(
-                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 128]),
+                session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 296]),
                 NO_RESOURCE,
-                "128-byte all-zero current-counter reset is valid but has no EPON backend"
+                "296-byte all-zero current-counter reset is valid but has no EPON backend"
             );
-            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[]), BAD_PARAMETERS);
-            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0]), BAD_PARAMETERS);
-            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 127]), BAD_PARAMETERS);
-            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &[0; 129]), BAD_PARAMETERS);
-            let mut nonzero_reset = [0u8; 128];
-            nonzero_reset[127] = 1;
+            for invalid_len in [0usize, 1, 39, 40, 127, 128, 129, 255, 256, 257, 295, 297] {
+                assert_eq!(
+                    session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &vec![0; invalid_len]),
+                    BAD_PARAMETERS,
+                    "invalid current-counter reset length: {invalid_len}"
+                );
+            }
+            let mut nonzero_reset = [0u8; 296];
+            nonzero_reset[0] = 1;
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &nonzero_reset), BAD_PARAMETERS);
+            nonzero_reset.fill(0);
+            nonzero_reset[255] = 1;
+            assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &nonzero_reset), BAD_PARAMETERS);
+            nonzero_reset.fill(0);
+            nonzero_reset[295] = 1;
             assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x00b2, Some(object), &nonzero_reset), BAD_PARAMETERS);
             assert_eq!(
                 session.set_value(EXTENDED_ATTRIBUTE, 0x00b3, Some(object), &[]),
@@ -1335,6 +1345,32 @@ mod tests {
                 "historical counters are GET-only"
             );
         }
+    }
+
+    #[test]
+    fn performance_monitoring_reset_reassembles_b65_128_128_40_segments() {
+        let mut session = CtcSession::new();
+        let mut request = vec![
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0, 0xb2, 0,
+        ];
+        request.extend_from_slice(&[0; 128]);
+        request.extend_from_slice(&[EXTENDED_ATTRIBUTE, 0, 0xb2, 0]);
+        request.extend_from_slice(&[0; 128]);
+        request.extend_from_slice(&[EXTENDED_ATTRIBUTE, 0, 0xb2, 40]);
+        request.extend_from_slice(&[0; 40]);
+        request.push(0);
+
+        let outcome = session.handle_set(&request).expect("three B.65 containers");
+        assert_eq!(outcome.events.len(), 1);
+        assert!(outcome.events[0].contains("length=296 result=0x87"));
+        assert_eq!(
+            outcome.response,
+            [
+                OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+                EXTENDED_ATTRIBUTE, 0, 0xb2, NO_RESOURCE, 0,
+            ]
+        );
     }
 
     #[test]
