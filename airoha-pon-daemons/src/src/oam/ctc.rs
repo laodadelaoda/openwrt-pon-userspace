@@ -843,7 +843,7 @@ fn onu_capabilities_2_response(value: Option<&[u8]>) -> Result<Vec<u8>, u8> {
 }
 
 // GB/T 37083-2018 B.11 ONUCapabilities-2:
-// 4-byte ONUType, four one-byte capability/count fields,
+// 4-byte ONUType, five one-byte capability/count fields,
 // X records of (4-byte InterfaceType + 2-byte NumofPort), and
 // one-byte BatteryBackup. VariableWidth = 10 + 6*X.
 fn valid_onu_capabilities_2(value: &[u8]) -> bool {
