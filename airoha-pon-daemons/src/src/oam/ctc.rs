@@ -678,8 +678,9 @@ fn valid_performance_monitoring_status(value: &[u8]) -> bool {
         return false;
     }
     let status = u16::from_be_bytes([value[0], value[1]]);
-    let period = u32::from_be_bytes([value[2], value[3], value[4], value[5]]);
-    matches!(status, 0x0001 | 0x0002) && period >= 900
+    // GB/T 37083-2018 B.64 defines the four-byte period and a 900-second
+    // default, but does not specify a minimum or maximum period.
+    matches!(status, 0x0001 | 0x0002)
 }
 
 fn valid_alarm_admin_state(object: Option<Object>, value: &[u8]) -> bool {
@@ -1231,12 +1232,39 @@ mod tests {
     }
 
     #[test]
-    fn performance_monitoring_status_accepts_standard_minimum_period() {
+    fn performance_monitoring_status_validates_width_and_enum_without_inventing_period_bounds() {
         assert!(valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x84]));
         assert!(valid_performance_monitoring_status(&[0, 1, 0, 0, 3, 0x84]));
-        assert!(!valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x83]));
+        assert!(valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x83]));
+        assert!(valid_performance_monitoring_status(&[0, 2, 0, 0, 0, 0]));
         assert!(!valid_performance_monitoring_status(&[0, 3, 0, 0, 3, 0x84]));
         assert!(!valid_performance_monitoring_status(&[0, 2, 0, 0, 3]));
+        assert!(!valid_performance_monitoring_status(&[0, 2, 0, 0, 3, 0x84, 0]));
+    }
+
+    #[test]
+    fn performance_monitoring_responses_echo_object_and_encode_result_in_length() {
+        let object_tlv = [OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0];
+        let get_request = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0, 0xb1, 0,
+        ];
+        let set_request = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0, 0xb1, 6, 0, 2, 0, 0, 3, 0x84, 0,
+        ];
+        let expected_response = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+            EXTENDED_ATTRIBUTE, 0, 0xb1, NO_RESOURCE, 0,
+        ];
+
+        let mut session = CtcSession::new();
+        let get = session.handle_get(&get_request, &OamConfig::default(), [0; 6]).unwrap();
+        assert_eq!(get.response, expected_response);
+
+        let set = session.handle_set(&set_request).unwrap();
+        assert_eq!(set.response, expected_response);
+        assert_eq!(object_tlv.len(), 8);
     }
 
     #[test]
