@@ -736,9 +736,8 @@ fn valid_alarm_admin_state(object: Option<Object>, value: &[u8]) -> bool {
         0x0001..=0x000d if alarm_id != 0x0008 => object.is_none(),
         // Table 31: PON interface alarm and performance threshold IDs.
         0x0101..=0x0134 => object_is_ponif(object),
-        // Table 31: Ethernet UNI Port alarm IDs (AutoNegFailure through
-        // DownstreamOversizeFramesAlarm): 0x0301..=0x030C.
-        0x0301..=0x030c => object_is_port(object),
+        // Table 31: Ethernet UNI Port alarm IDs, 0x0301..=0x0327.
+        0x0301..=0x0327 => object_is_port(object),
         _ => false,
     }
 }
@@ -1241,13 +1240,14 @@ mod tests {
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(ponif), &[1, 0x35, 0, 0, 0, 1]), BAD_PARAMETERS);
 
         let port = Object { branch: OBJECT_BRANCH, leaf: OBJECT_LEAF_PORT, index: 0x0100_ffff, encoded_len: 8 };
-        for alarm_id in [0x0301u16, 0x0302, 0x0304, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c] {
+        for alarm_id in [0x0301u16, 0x0302, 0x0304, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c, 0x030d, 0x030e, 0x030f, 0x0310, 0x0311, 0x0312, 0x0313, 0x0314, 0x0315, 0x0316, 0x0317, 0x0318, 0x0319, 0x031a, 0x031b, 0x031c, 0x031d, 0x031e, 0x031f, 0x0320, 0x0321, 0x0322, 0x0323, 0x0324, 0x0325, 0x0326, 0x0327] {
             let mut value = alarm_id.to_be_bytes().to_vec();
             value.extend_from_slice(&2u32.to_be_bytes());
             assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &value), NO_RESOURCE);
             assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, None, &value), BAD_PARAMETERS);
         }
         assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &[3, 8, 0, 0, 0, 2]), BAD_PARAMETERS);
+        assert_eq!(session.set_value(EXTENDED_ATTRIBUTE, 0x0081, Some(port), &[0x03, 0x28, 0, 0, 0, 2]), BAD_PARAMETERS);
     }
 
     #[test]
