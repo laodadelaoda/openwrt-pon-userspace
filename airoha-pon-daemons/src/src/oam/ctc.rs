@@ -1217,6 +1217,80 @@ mod tests {
     }
 
     #[test]
+    fn captured_alarm_admin_state_sets_return_no_resource_without_alarm_backend() {
+        let mut session = CtcSession::new();
+
+        // Exact CTC variable PDUs extracted from the OLT capture.
+        // AlarmID and AlarmConfig are both big-endian; the VariableContainer
+        // width is six bytes. A valid SET cannot be acknowledged until an
+        // alarm-administration backend can apply the requested state.
+        let requests: [(&[u8], &[u8], &str); 7] = [
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x02, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0002",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x03, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0003",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x04, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0004",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x05, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0005",
+            ),
+            (
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06, 0x00, 0x07, 0, 0, 0, 2, 0],
+                &[EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0],
+                "ONU AlarmID 0x0007",
+            ),
+            (
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06,
+                    0x03, 0x02, 0, 0, 0, 2, 0,
+                ],
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0,
+                ],
+                "Port-set AlarmID 0x0302",
+            ),
+            (
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, 0x06,
+                    0x03, 0x04, 0, 0, 0, 2, 0,
+                ],
+                &[
+                    OBJECT_BRANCH, 0x00, OBJECT_LEAF_PORT as u8, 0x04,
+                    0x01, 0x00, 0xff, 0xff,
+                    EXTENDED_ATTRIBUTE, 0x00, 0x81, NO_RESOURCE, 0,
+                ],
+                "Port-set AlarmID 0x0304",
+            ),
+        ];
+
+        for (request, expected, description) in requests {
+            let outcome = session
+                .handle_set(request)
+                .unwrap_or_else(|error| panic!("{description}: {error}"));
+            assert_eq!(outcome.response, expected, "{description}");
+            assert!(outcome.events.iter().any(|event| event.contains("result=0x87")),
+                "{description}: expected a valid-but-unavailable result");
+        }
+    }
+
+    #[test]
     fn onu_mac_aging_time_accepts_the_captured_300_second_value() {
         let mut session = CtcSession::new();
         assert_eq!(
