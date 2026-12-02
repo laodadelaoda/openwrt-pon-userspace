@@ -1,6 +1,6 @@
 config iptv 'config'
 	option enabled '0'
-	option lan_port ''
+	option lan_port 'lan2'
 	option uplink 'pon0'
 	option service_vlan '45'
 	option multicast_vlan '47'
