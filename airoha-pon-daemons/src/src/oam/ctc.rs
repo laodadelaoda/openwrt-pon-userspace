@@ -1550,6 +1550,54 @@ mod tests {
     }
 
     #[test]
+    fn get_and_set_responses_echo_each_object_instance_in_request_order() {
+        let port = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PORT as u8, 4, 1, 0, 0, 1,
+        ];
+        let ponif = [
+            OBJECT_BRANCH, 0, OBJECT_LEAF_PONIF as u8, 4, 0, 0, 0, 0,
+        ];
+        let get_request = [
+            port.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb2, 0],
+            ponif.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb3, 0],
+            &[0],
+        ].concat();
+        let set_request = [
+            port.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb2, 1, 0],
+            ponif.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb3, 1, 0],
+            &[0],
+        ].concat();
+
+        let expected_get = [
+            port.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb2, NO_RESOURCE],
+            ponif.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb3, NO_RESOURCE],
+            &[0],
+        ].concat();
+        let expected_set = [
+            port.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb2, BAD_PARAMETERS],
+            ponif.as_slice(),
+            &[EXTENDED_ATTRIBUTE, 0, 0xb3, BAD_PARAMETERS],
+            &[0],
+        ].concat();
+
+        let mut session = CtcSession::new();
+        let get = session.handle_get(&get_request, &OamConfig::default(), [0; 6])
+            .expect("valid multi-object GET");
+        assert_eq!(get.response, expected_get);
+
+        let set = session.handle_set(&set_request)
+            .expect("valid multi-object SET");
+        assert_eq!(set.response, expected_set);
+    }
+
+    #[test]
     fn unsupported_set_records_the_exact_leaf_and_result() {
         let mut session = CtcSession::new();
         let request = [EXTENDED_ATTRIBUTE, 0x00, 0x22, 0x01, 0x00, 0x00];
