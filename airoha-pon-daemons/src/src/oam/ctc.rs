@@ -525,6 +525,11 @@ impl CtcSession {
                 if !(2..=3).contains(&mode) { return BAD_PARAMETERS; }
                 NO_RESOURCE
             }
+            // ONU MAC Aging Time is a global four-byte value; zero disables aging.
+            // A valid request remains unavailable until an EPON MAC aging backend exists.
+            (EXTENDED_ATTRIBUTE, 0x00a4) if object.is_none() => {
+                if value.len() == 4 { NO_RESOURCE } else { BAD_PARAMETERS }
+            }
             (EXTENDED_ATTRIBUTE, LEAF_VLAN) if object_is_port(object) => NO_RESOURCE,
             // CTC 0x0017 is PortLoopDetect, not a VLAN attribute.
             // Its four-byte state is 0x00000001 (disabled) or 0x00000002 (enabled).
@@ -1153,6 +1158,33 @@ mod tests {
                 "ONU AlarmID {alarm_id:#06x} must not carry a Port instance"
             );
         }
+    }
+
+    #[test]
+    fn onu_mac_aging_time_accepts_the_captured_300_second_value() {
+        let mut session = CtcSession::new();
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00a4, None, &[0, 0, 1, 0x2c]),
+            NO_RESOURCE
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00a4, None, &[0, 0, 0, 0]),
+            NO_RESOURCE
+        );
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00a4, None, &[0, 1, 0x2c]),
+            BAD_PARAMETERS
+        );
+        let port = Object {
+            branch: OBJECT_BRANCH,
+            leaf: OBJECT_LEAF_PORT,
+            index: 0x0100_0001,
+            encoded_len: 8,
+        };
+        assert_eq!(
+            session.set_value(EXTENDED_ATTRIBUTE, 0x00a4, Some(port), &[0, 0, 1, 0x2c]),
+            BAD_PARAMETERS
+        );
     }
 
     #[test]
