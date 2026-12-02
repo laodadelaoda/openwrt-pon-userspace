@@ -704,20 +704,6 @@ fn valid_alarm_admin_state(object: Option<Object>, value: &[u8]) -> bool {
     }
 }
 
-fn valid_fast_leave_ability(value: &[u8]) -> bool {
-    if value.len() < 4 {
-        return false;
-    }
-    let count = u32::from_be_bytes([value[0], value[1], value[2], value[3]]) as usize;
-    if count > 6 || value.len() != 4 + count * 4 {
-        return false;
-    }
-    value[4..].chunks_exact(4).all(|entry| {
-        let mode = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]);
-        matches!(mode, 0x00 | 0x01 | 0x02 | 0x03 | 0x10 | 0x11)
-    })
-}
-
 fn valid_multicast_control_container(value: &[u8], allow_query: bool) -> bool {
     if value.is_empty() {
         return false;
@@ -1559,9 +1545,9 @@ mod tests {
         ];
         let get_request = [
             port.as_slice(),
-            &[EXTENDED_ATTRIBUTE, 0, 0xb2, 0],
+            &[EXTENDED_ATTRIBUTE, 0, 0xb2],
             ponif.as_slice(),
-            &[EXTENDED_ATTRIBUTE, 0, 0xb3, 0],
+            &[EXTENDED_ATTRIBUTE, 0, 0xb3],
             &[0],
         ].concat();
         let set_request = [
