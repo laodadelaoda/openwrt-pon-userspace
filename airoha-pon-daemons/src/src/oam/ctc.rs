@@ -415,6 +415,7 @@ impl CtcSession {
                     events.push(format_variable_event(
                         "GET", object, branch, leaf, 0, code, None,
                     ));
+                    // Keep the standardized 0x87 response while recording why DDMI is unavailable.
                     if branch == EXTENDED_ATTRIBUTE && leaf == LEAF_OPTICAL_DIAG {
                         if let Some(reason) = config.active_optical_diagnostics_unavailable_reason.as_deref() {
                             events.push(format!("CTC DDMI GET unavailable: {reason}"));
