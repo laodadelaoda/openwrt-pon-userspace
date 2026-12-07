@@ -57,7 +57,7 @@ return view.extend({
 		o.depends('enabled', '1');
 
 		o = s.option(form.Value, 'service_vlan', _('Service VLAN'),
-			_('Carries DHCP, authentication, video on demand and, when no separate multicast VLAN is set, multicast traffic.'));
+			_('Carries DHCP, authentication, video on demand and, when no separate multicast VLAN is set, multicast traffic. Egress 802.1Q PCP is fixed to 5.'));
 		o.placeholder = '43';
 		o.datatype = 'range(1,4094)';
 		o.rmempty = false;
