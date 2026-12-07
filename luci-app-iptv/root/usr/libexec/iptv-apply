@@ -112,7 +112,8 @@ validate_config() {
 	[ "$LAN_PORT" != "$UPLINK" ] || fail "The LAN port and uplink must be different devices"
 	validate_vlan "$SERVICE_VLAN" || fail "Service VLAN must be between 1 and 4094"
 	case "$SERVICE_PCP" in
-		''|*[!0-7]*) fail "Service VLAN PCP must be between 0 and 7" ;;
+		0|1|2|3|4|5|6|7) ;;
+		*) fail "Service VLAN PCP must be between 0 and 7" ;;
 	esac
 
 	if [ -n "$MULTICAST_VLAN" ]; then
