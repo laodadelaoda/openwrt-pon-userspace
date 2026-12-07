@@ -20,12 +20,12 @@ permissions:
 
 jobs:
   iptv-pcp-policy:
-    name: Validate IPTV service VLAN PCP 5
+    name: Validate configurable Service VLAN PCP
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
       - name: Check shell syntax
         run: sh -n luci-app-iptv/root/usr/libexec/iptv-apply
-      - name: Check service and multicast VLAN PCP policy
+      - name: Check configurable service and multicast VLAN PCP policy
         run: python3 tests/iptv-pcp-policy.py

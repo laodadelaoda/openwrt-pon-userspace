@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source-level regression checks for IPTV service VLAN PCP policy."""
+"""Source-level regression checks for configurable IPTV service VLAN PCP."""
 
 from pathlib import Path
 import re
@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 APPLY = ROOT / "luci-app-iptv/root/usr/libexec/iptv-apply"
 LUCI = ROOT / "luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js"
+CONFIG = ROOT / "luci-app-iptv/root/etc/config/iptv"
 
 
 class IptvPcpPolicyTest(unittest.TestCase):
@@ -15,32 +16,29 @@ class IptvPcpPolicyTest(unittest.TestCase):
     def setUpClass(cls):
         cls.apply = APPLY.read_text(encoding="utf-8")
         cls.luci = LUCI.read_text(encoding="utf-8")
+        cls.config = CONFIG.read_text(encoding="utf-8")
 
-    def test_service_vlan_maps_all_priorities_to_pcp5(self):
-        start = "uci set network.luci_iptv_service_vlan='device'"
-        end = 'if [ -n "$MULTICAST_VLAN" ]; then'
-        self.assertIn(start, self.apply)
-        self.assertIn(end, self.apply)
-        service_block = self.apply.split(start, 1)[1].split(end, 1)[0]
-        mappings = re.findall(
-            r"uci add_list network\.luci_iptv_service_vlan\.egress_qos_mapping='([^']+)'",
-            service_block,
-        )
-        self.assertEqual(
-            mappings,
-            [f"{priority}:5" for priority in range(8)],
-            "Service VLAN must map skb priorities 0..7 to VLAN PCP 5 exactly once",
-        )
+    def test_pcp_defaults_to_five_for_existing_and_new_configs(self):
+        self.assertRegex(self.apply, r'config_get SERVICE_PCP config service_pcp 5')
+        self.assertRegex(self.config, r"option service_pcp '5'")
+        self.assertRegex(self.luci, r"pcp\.default = '5'")
+
+    def test_pcp_is_validated_in_range_zero_to_seven(self):
+        self.assertRegex(self.apply, r'\[ "\$pcp" -ge 0 \] && \[ "\$pcp" -le 7 \]')
+        self.assertIn('validate_pcp "$SERVICE_PCP" || fail "Service VLAN PCP must be between 0 and 7"', self.apply)
+        self.assertIn("for (var i = 0; i <= 7; i++)", self.luci)
+        self.assertIn("pcp.value(String(i))", self.luci)
+
+    def test_all_skb_priorities_map_to_selected_pcp(self):
+        self.assertIn('for priority in 0 1 2 3 4 5 6 7; do', self.apply)
+        self.assertIn('egress_qos_mapping="$priority:$SERVICE_PCP"', self.apply)
+        self.assertIn('network.luci_iptv_service_vlan.egress_qos_mapping', self.apply)
 
     def test_multicast_vlan_has_no_forced_pcp_mapping(self):
         marker = "uci set network.luci_iptv_multicast_vlan='device'"
         self.assertIn(marker, self.apply)
         multicast_block = self.apply.split(marker, 1)[1].split("\n\t\tfi", 1)[0]
-        self.assertNotIn(
-            "egress_qos_mapping",
-            multicast_block,
-            "Do not override multicast VLAN PCP",
-        )
+        self.assertNotIn("egress_qos_mapping", multicast_block)
 
     def test_pcp_mapping_is_scoped_to_service_vlan(self):
         mapping_lines = [
@@ -48,14 +46,14 @@ class IptvPcpPolicyTest(unittest.TestCase):
             for line in self.apply.splitlines()
             if "egress_qos_mapping" in line
         ]
-        self.assertEqual(len(mapping_lines), 8)
-        self.assertTrue(
-            all("network.luci_iptv_service_vlan." in line for line in mapping_lines),
-            "Only the service VLAN may receive the PCP mapping",
-        )
+        self.assertEqual(len(mapping_lines), 1)
+        self.assertIn("network.luci_iptv_service_vlan.", mapping_lines[0])
 
-    def test_luci_explains_service_vlan_pcp5(self):
-        self.assertRegex(self.luci, r"Service VLAN.{0,240}PCP is fixed to 5|PCP is fixed to 5")
+    def test_luci_explains_scope_and_default(self):
+        self.assertIn("Service VLAN PCP", self.luci)
+        self.assertRegex(self.luci, r"Outbound 802\.1Q PCP for the Service VLAN only")
+        self.assertIn("default is 5", self.luci)
+        self.assertIn("multicast VLAN is not changed", self.luci)
 
 
 if __name__ == "__main__":
