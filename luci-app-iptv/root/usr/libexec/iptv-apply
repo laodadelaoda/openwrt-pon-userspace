@@ -237,6 +237,16 @@ write_network_config() {
 		uci set network.luci_iptv_service_vlan.ifname="$UPLINK"
 		uci set network.luci_iptv_service_vlan.vid="$SERVICE_VLAN"
 		uci set network.luci_iptv_service_vlan.name='ct-iptv-svc'
+		# Force every standard skb priority to operator-required VLAN PCP 5.
+		# This affects only the service VLAN; multicast VLAN PCP is left unchanged.
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='0:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='1:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='2:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='3:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='4:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='5:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='6:5'
+		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='7:5'
 
 		if [ -n "$MULTICAST_VLAN" ]; then
 			uci set network.luci_iptv_multicast_vlan='device'
