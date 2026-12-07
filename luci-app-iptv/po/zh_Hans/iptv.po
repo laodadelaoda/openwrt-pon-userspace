@@ -40,6 +40,12 @@ msgstr "可选。使用独立组播 VLAN 时，IPv4 组播向机顶盒下行，�
 msgid "Service VLAN"
 msgstr "业务 VLAN"
 
+msgid "Service VLAN PCP"
+msgstr "业务 VLAN 的 PCP 优先级"
+
+msgid "802.1p priority on outgoing service VLAN frames. All Linux packet priorities are mapped to this value."
+msgstr "业务 VLAN 出方向帧的 802.1p 优先级。所有 Linux 数据包优先级均映射为此值。"
+
 msgid "The selected port is dedicated to the set-top box."
 msgstr "所选端口将专用于机顶盒。"
 
