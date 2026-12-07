@@ -41,6 +41,7 @@ load_iptv_config() {
 	config_get LAN_PORT config lan_port
 	config_get UPLINK config uplink pon0
 	config_get SERVICE_VLAN config service_vlan
+	config_get SERVICE_PCP config service_pcp 5
 	config_get MULTICAST_VLAN config multicast_vlan
 	config_get IGMP_VLAN config igmp_vlan
 }
@@ -110,6 +111,9 @@ validate_config() {
 	validate_ifname "$UPLINK" || fail "Invalid uplink device name"
 	[ "$LAN_PORT" != "$UPLINK" ] || fail "The LAN port and uplink must be different devices"
 	validate_vlan "$SERVICE_VLAN" || fail "Service VLAN must be between 1 and 4094"
+	case "$SERVICE_PCP" in
+		''|*[!0-7]*) fail "Service VLAN PCP must be between 0 and 7" ;;
+	esac
 
 	if [ -n "$MULTICAST_VLAN" ]; then
 		validate_vlan "$MULTICAST_VLAN" || fail "Multicast VLAN must be between 1 and 4094"
@@ -237,6 +241,11 @@ write_network_config() {
 		uci set network.luci_iptv_service_vlan.ifname="$UPLINK"
 		uci set network.luci_iptv_service_vlan.vid="$SERVICE_VLAN"
 		uci set network.luci_iptv_service_vlan.name='ct-iptv-svc'
+		# Map every Linux skb priority to the operator-required 802.1p PCP.
+		local priority
+		for priority in 0 1 2 3 4 5 6 7; do
+			uci add_list "network.luci_iptv_service_vlan.egress_qos_mapping=$priority:$SERVICE_PCP"
+		done
 
 		if [ -n "$MULTICAST_VLAN" ]; then
 			uci set network.luci_iptv_multicast_vlan='device'
