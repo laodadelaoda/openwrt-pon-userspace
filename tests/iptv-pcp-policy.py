@@ -26,8 +26,8 @@ class IptvPcpPolicyTest(unittest.TestCase):
     def test_pcp_is_validated_in_range_zero_to_seven(self):
         self.assertRegex(self.apply, r'\[ "\$pcp" -ge 0 \] && \[ "\$pcp" -le 7 \]')
         self.assertIn('validate_pcp "$SERVICE_PCP" || fail "Service VLAN PCP must be between 0 and 7"', self.apply)
-        for value in range(8):
-            self.assertIn(f"pcp.value(String({value}))", self.luci)
+        self.assertIn("for (var i = 0; i <= 7; i++)", self.luci)
+        self.assertIn("pcp.value(String(i))", self.luci)
 
     def test_all_skb_priorities_map_to_selected_pcp(self):
         self.assertIn('for priority in 0 1 2 3 4 5 6 7; do', self.apply)
