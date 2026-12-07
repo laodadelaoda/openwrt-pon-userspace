@@ -35,12 +35,23 @@ validate_vlan() {
 	[ "$vid" -ge 1 ] && [ "$vid" -le 4094 ]
 }
 
+validate_pcp() {
+	local pcp="$1"
+
+	case "$pcp" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+
+	[ "$pcp" -ge 0 ] && [ "$pcp" -le 7 ]
+}
+
 load_iptv_config() {
 	config_load iptv
 	config_get_bool ENABLED config enabled 0
 	config_get LAN_PORT config lan_port
 	config_get UPLINK config uplink pon0
 	config_get SERVICE_VLAN config service_vlan
+	config_get SERVICE_PCP config service_pcp 5
 	config_get MULTICAST_VLAN config multicast_vlan
 	config_get IGMP_VLAN config igmp_vlan
 }
@@ -110,6 +121,7 @@ validate_config() {
 	validate_ifname "$UPLINK" || fail "Invalid uplink device name"
 	[ "$LAN_PORT" != "$UPLINK" ] || fail "The LAN port and uplink must be different devices"
 	validate_vlan "$SERVICE_VLAN" || fail "Service VLAN must be between 1 and 4094"
+	validate_pcp "$SERVICE_PCP" || fail "Service VLAN PCP must be between 0 and 7"
 
 	if [ -n "$MULTICAST_VLAN" ]; then
 		validate_vlan "$MULTICAST_VLAN" || fail "Multicast VLAN must be between 1 and 4094"
@@ -222,6 +234,8 @@ remove_managed_network() {
 }
 
 write_network_config() {
+	local priority
+
 	restore_old_lan_port
 	remove_managed_network
 
@@ -237,16 +251,11 @@ write_network_config() {
 		uci set network.luci_iptv_service_vlan.ifname="$UPLINK"
 		uci set network.luci_iptv_service_vlan.vid="$SERVICE_VLAN"
 		uci set network.luci_iptv_service_vlan.name='ct-iptv-svc'
-		# Force every standard skb priority to operator-required VLAN PCP 5.
-		# This affects only the service VLAN; multicast VLAN PCP is left unchanged.
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='0:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='1:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='2:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='3:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='4:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='5:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='6:5'
-		uci add_list network.luci_iptv_service_vlan.egress_qos_mapping='7:5'
+		# Map every skb priority to the configurable PCP on the service VLAN only.
+		# The multicast VLAN retains its independent/default QoS mapping.
+		for priority in 0 1 2 3 4 5 6 7; do
+			uci add_list network.luci_iptv_service_vlan.egress_qos_mapping="$priority:$SERVICE_PCP"
+		done
 
 		if [ -n "$MULTICAST_VLAN" ]; then
 			uci set network.luci_iptv_multicast_vlan='device'
