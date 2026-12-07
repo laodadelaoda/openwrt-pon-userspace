@@ -63,6 +63,13 @@ return view.extend({
 		o.rmempty = false;
 		o.depends('enabled', '1');
 
+		o = s.option(form.Value, 'service_pcp', _('Service VLAN PCP'),
+			_('802.1p priority on outgoing service VLAN frames. All Linux packet priorities are mapped to this value.'));
+		o.default = '5';
+		o.datatype = 'range(0,7)';
+		o.rmempty = false;
+		o.depends('enabled', '1');
+
 		o = s.option(form.Value, 'multicast_vlan', _('Multicast VLAN'),
 			_('Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream.'));
 		o.placeholder = '40';
