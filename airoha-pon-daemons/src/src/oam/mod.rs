@@ -48,6 +48,7 @@ pub fn run_agent(
     );
     let _control_server = start_server(control_socket, status.clone())?;
     let mut receive_buffer = [0u8; RECEIVE_BUFFER_LEN];
+    let mut last_peer_mac: Option<[u8; 6]> = None;
 
     println!(
         "OAM agent started: interface={} operator={} control_socket={}",
@@ -61,6 +62,7 @@ pub fn run_agent(
             Ok(frame) => frame,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) if line_is_down(&error) && socket.interface_present() => {
+                last_peer_mac = None;
                 status.record_event("line", "PON control netdev is down".to_owned());
                 continue;
             }
@@ -77,6 +79,24 @@ pub fn run_agent(
                 continue;
             }
         };
+        // The driver delivers OAM only for the active EPON LLID. Keep the
+        // remote Ethernet source separate from source_mac, which is our ONU MAC.
+        if pdu.source_mac != [0; 6]
+            && pdu.source_mac[0] & 1 == 0
+            && last_peer_mac != Some(pdu.source_mac)
+        {
+            let peer_mac = pdu
+                .source_mac
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<Vec<_>>()
+                .join(":");
+            status.record_event(
+                "peer",
+                format!("OAM peer source MAC observed on {interface}: {peer_mac}"),
+            );
+            last_peer_mac = Some(pdu.source_mac);
+        }
         status.record_rx(pdu.code);
 
         let response = match pdu.code {
