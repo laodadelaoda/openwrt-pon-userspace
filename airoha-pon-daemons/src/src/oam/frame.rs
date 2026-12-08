@@ -20,6 +20,8 @@ const MIN_ETHERNET_FRAME_LEN: usize = 60;
 
 #[derive(Debug)]
 pub struct OamPdu<'a> {
+    /// Ethernet source address of the remote OAM peer (normally the OLT).
+    pub source_mac: [u8; 6],
     pub code: u8,
     pub payload: &'a [u8],
 }
@@ -29,6 +31,9 @@ impl<'a> OamPdu<'a> {
         if frame.len() < OAM_HEADER_LEN {
             return Err("OAMPDU is shorter than its header");
         }
+        let source_mac: [u8; 6] = frame[6..12]
+            .try_into()
+            .expect("OAM header length was checked");
         let mut reader = Reader::new(frame);
         reader.bytes(12).expect("OAM header length was checked");
         if reader.be16() != Some(ETHER_TYPE_SLOW_PROTOCOLS) {
@@ -41,6 +46,7 @@ impl<'a> OamPdu<'a> {
         let code = reader.u8().expect("OAM header length was checked");
 
         Ok(Self {
+            source_mac,
             code,
             payload: reader.rest(),
         })
@@ -75,6 +81,7 @@ mod tests {
         );
         let pdu = OamPdu::parse(&frame).unwrap();
 
+        assert_eq!(pdu.source_mac, [0x02, 0, 0, 0, 0, 1]);
         assert_eq!(pdu.code, CODE_ORGANIZATION_SPECIFIC);
         assert_eq!(&pdu.payload[..payload.len()], payload);
         assert_eq!(frame.len(), MIN_ETHERNET_FRAME_LEN);
