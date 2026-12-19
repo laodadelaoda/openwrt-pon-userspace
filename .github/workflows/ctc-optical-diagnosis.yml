@@ -6,10 +6,14 @@ on:
       - fix/upstream-optical-diagnostics-20261219
     paths:
       - "airoha-pon-daemons/src/**"
+      - "airoha-ponctl/src/**"
+      - "luci-app-pon/htdocs/luci-static/resources/view/pon/status.js"
       - ".github/workflows/ctc-optical-diagnosis.yml"
   pull_request:
     paths:
       - "airoha-pon-daemons/src/**"
+      - "airoha-ponctl/src/**"
+      - "luci-app-pon/htdocs/luci-static/resources/view/pon/status.js"
       - ".github/workflows/ctc-optical-diagnosis.yml"
   workflow_dispatch:
 
@@ -42,5 +46,25 @@ jobs:
       - name: Run unit tests
         run: cargo test --locked
 
+      - name: Build release binary
+        run: cargo build --release --locked
+
+  ponctl-rust:
+    name: Validate Netlink status ABI decoder
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: airoha-ponctl/src
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: airoha-ponctl/src
+      - name: Run unit tests
+        run: cargo test --locked
       - name: Build release binary
         run: cargo build --release --locked
