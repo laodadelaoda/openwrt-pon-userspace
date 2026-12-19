@@ -544,7 +544,7 @@ impl CtcSession {
                 }
             }
             LEAF_CHIPSET_ID if object.is_none() => Ok(config.chipset_id.to_vec()),
-            LEAF_OPTICAL_TRANSCEIVER_DIAGNOSIS if object.is_none() => {
+            LEAF_OPTICAL_TRANSCEIVER_DIAGNOSIS if object.is_none() && !config.huawei_compat => {
                 let ifindex = optics_ifindex.ok_or(NO_RESOURCE)?;
                 let optics = read_raw_optics(ifindex).map_err(|_| NO_RESOURCE)?;
                 encode_optical_transceiver_diagnostics(optics)
