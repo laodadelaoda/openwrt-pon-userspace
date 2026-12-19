@@ -340,6 +340,7 @@ enum StatusKind {
     String,
     Bool,
     U32,
+    U8,
     S32,
     U64,
 }
@@ -370,6 +371,9 @@ const FRONTEND_FIELDS: &[(&str, StatusKind)] = &[
     ("rx_power_8472", StatusKind::U32),
     ("alarm_flags_8472", StatusKind::U32),
     ("warning_flags_8472", StatusKind::U32),
+    ("bob_a0_valid", StatusKind::Bool),
+    ("bob_a2_valid", StatusKind::Bool),
+    ("bob_selected_profile", StatusKind::U8),
 ];
 
 const REGISTRATION_FIELDS: &[(&str, StatusKind)] = &[
@@ -433,6 +437,7 @@ fn status_value(kind: StatusKind, data: &[u8]) -> io::Result<crate::status::Valu
         StatusKind::U32 if data.len() == 4 => Ok(Value::Integer(u32::from_ne_bytes(
             data.try_into().unwrap(),
         ) as i64)),
+        StatusKind::U8 if data.len() == 1 => Ok(Value::Integer(data[0] as i64)),
         StatusKind::S32 if data.len() == 4 => Ok(Value::Integer(i32::from_ne_bytes(
             data.try_into().unwrap(),
         ) as i64)),
@@ -490,9 +495,18 @@ mod frontend_optics_tests {
     fn frontend_alarm_warning_fields_follow_existing_sff8472_fields() {
         assert_eq!(FRONTEND_FIELDS[8].0, "alarm_flags_8472");
         assert_eq!(FRONTEND_FIELDS[9].0, "warning_flags_8472");
+        assert_eq!(FRONTEND_FIELDS[10].0, "bob_a0_valid");
+        assert_eq!(FRONTEND_FIELDS[11].0, "bob_a2_valid");
+        assert_eq!(FRONTEND_FIELDS[12].0, "bob_selected_profile");
         let alarm = status_value(FRONTEND_FIELDS[8].1, &0x8001u32.to_ne_bytes()).unwrap();
         let warning = status_value(FRONTEND_FIELDS[9].1, &0x0042u32.to_ne_bytes()).unwrap();
+        let a0 = status_value(FRONTEND_FIELDS[10].1, &[1]).unwrap();
+        let a2 = status_value(FRONTEND_FIELDS[11].1, &[0]).unwrap();
+        let profile = status_value(FRONTEND_FIELDS[12].1, &[2]).unwrap();
         assert_eq!(alarm.text(), "32769");
         assert_eq!(warning.text(), "66");
+        assert_eq!(a0.text(), "1");
+        assert_eq!(a2.text(), "0");
+        assert_eq!(profile.text(), "2");
     }
 }
