@@ -48,6 +48,14 @@ function displayBoolean(value) {
 	return _('Unknown');
 }
 
+function displayBobProfile(value) {
+	switch (Number(value)) {
+	case 1: return 'A0';
+	case 2: return 'A2';
+	default: return _('Not selected');
+	}
+}
+
 function displayFrontendMetric(frontend, field, unit) {
 	if (frontend.error)
 		return _('Read failed');
@@ -383,7 +391,10 @@ function renderLine(item) {
 			'not-required': _('Not required'), unknown: _('Unknown')
 		})[frontend.calibration] || _('Unknown')),
 		row(_('Frontend TX gate enabled'), frontend.error ?
-			_('Read failed') : displayBoolean(frontend.tx_gate_enabled))
+			_('Read failed') : displayBoolean(frontend.tx_gate_enabled)),
+		row(_('BOB A0 calibration valid'), displayBoolean(frontend.bob_a0_valid)),
+		row(_('BOB A2 calibration valid'), displayBoolean(frontend.bob_a2_valid)),
+		row(_('Selected BOB calibration profile'), displayBobProfile(frontend.bob_selected_profile))
 	);
 
 	return { mode: mode.shown, nodes: [
