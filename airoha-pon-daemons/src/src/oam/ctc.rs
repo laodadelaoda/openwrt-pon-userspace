@@ -964,6 +964,7 @@ mod tests {
                 None,
                 &config,
                 [0x80, 0xd4, 0xa5, 0x4d, 0x5c, 0x17],
+                None,
             )
             .expect("identity block");
 

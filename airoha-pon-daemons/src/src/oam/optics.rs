@@ -223,7 +223,7 @@ impl NetlinkSocket {
     }
 
     fn family_id(&self) -> io::Result<u16> {
-        let mut name = b"xpon\0".to_vec();
+        let name = b"xpon\0".to_vec();
         let payload = self.request(
             GENL_ID_CTRL,
             CTRL_CMD_GETFAMILY,
