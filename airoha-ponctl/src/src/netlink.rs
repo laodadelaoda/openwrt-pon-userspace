@@ -368,6 +368,8 @@ const FRONTEND_FIELDS: &[(&str, StatusKind)] = &[
     ("tx_bias_8472", StatusKind::U32),
     ("tx_power_8472", StatusKind::U32),
     ("rx_power_8472", StatusKind::U32),
+    ("alarm_flags_8472", StatusKind::U32),
+    ("warning_flags_8472", StatusKind::U32),
 ];
 
 const REGISTRATION_FIELDS: &[(&str, StatusKind)] = &[
@@ -478,4 +480,19 @@ pub fn get_status(ifindex: u32) -> io::Result<crate::status::Snapshot> {
 
     crate::status::convert_optics(&mut snapshot);
     Ok(snapshot)
+}
+
+#[cfg(test)]
+mod frontend_optics_tests {
+    use super::*;
+
+    #[test]
+    fn frontend_alarm_warning_fields_follow_existing_sff8472_fields() {
+        assert_eq!(FRONTEND_FIELDS[8].0, "alarm_flags_8472");
+        assert_eq!(FRONTEND_FIELDS[9].0, "warning_flags_8472");
+        let alarm = status_value(FRONTEND_FIELDS[8].1, &0x8001u32.to_ne_bytes()).unwrap();
+        let warning = status_value(FRONTEND_FIELDS[9].1, &0x0042u32.to_ne_bytes()).unwrap();
+        assert_eq!(alarm.text(), "32769");
+        assert_eq!(warning.text(), "66");
+    }
 }

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::{fixed_width, fixed_width_right, OamConfig};
+use super::optics::{read_raw_optics, RawOptics};
 use crate::wire::{Reader, Writer};
 
 const INFO_TYPE_ORGANIZATION_SPECIFIC: u8 = 0xfe;
@@ -32,6 +33,7 @@ const LEAF_ONU_SN: u16 = 0x0001;
 const LEAF_FIRMWARE_VERSION: u16 = 0x0002;
 const LEAF_CHIPSET_ID: u16 = 0x0003;
 const LEAF_ONU_CAPABILITIES_1: u16 = 0x0004;
+const LEAF_OPTICAL_TRANSCEIVER_DIAGNOSIS: u16 = 0x0005;
 const LEAF_ONU_AUTH_INFO: u16 = 0x0005;
 const LEAF_ONU_CAPABILITIES_2: u16 = 0x0007;
 const LEAF_ONU_CAPABILITIES_3: u16 = 0x000c;
@@ -202,6 +204,7 @@ impl CtcSession {
         payload: &[u8],
         config: &OamConfig,
         source_mac: [u8; 6],
+        optics_ifindex: Option<u32>,
     ) -> Result<OrgOutcome, &'static str> {
         if payload.len() < 4 {
             return Err("CTC organization PDU is truncated");
@@ -241,7 +244,7 @@ impl CtcSession {
             OPCODE_AUTHENTICATION => self.handle_authentication(&payload[4..], config),
             OPCODE_GET_REQUEST => {
                 self.get_requests += 1;
-                let outcome = self.handle_get(&payload[4..], config, source_mac)?;
+                let outcome = self.handle_get(&payload[4..], config, source_mac, optics_ifindex)?;
                 Ok(OrgOutcome {
                     response: Some(with_org_header(
                         config.ctc_oui,
@@ -375,6 +378,7 @@ impl CtcSession {
         data: &[u8],
         config: &OamConfig,
         source_mac: [u8; 6],
+        optics_ifindex: Option<u32>,
     ) -> Result<VariableOutcome, &'static str> {
         let mut offset = 0;
         let mut object = None;
@@ -399,7 +403,7 @@ impl CtcSession {
             }
 
             let leaf = u16::from_be_bytes([data[offset + 1], data[offset + 2]]);
-            let value = self.get_value(branch, leaf, object, config, source_mac);
+            let value = self.get_value(branch, leaf, object, config, source_mac, optics_ifindex);
             if object.is_some() && !object_written {
                 encode_object(&mut response, object.expect("object was checked"));
                 object_written = true;
@@ -505,6 +509,7 @@ impl CtcSession {
         object: Option<Object>,
         config: &OamConfig,
         source_mac: [u8; 6],
+        optics_ifindex: Option<u32>,
     ) -> Result<Vec<u8>, u8> {
         if branch != EXTENDED_ATTRIBUTE {
             return Err(BAD_PARAMETERS);
@@ -539,6 +544,11 @@ impl CtcSession {
                 }
             }
             LEAF_CHIPSET_ID if object.is_none() => Ok(config.chipset_id.to_vec()),
+            LEAF_OPTICAL_TRANSCEIVER_DIAGNOSIS if object.is_none() => {
+                let ifindex = optics_ifindex.ok_or(NO_RESOURCE)?;
+                let optics = read_raw_optics(ifindex).map_err(|_| NO_RESOURCE)?;
+                encode_optical_transceiver_diagnostics(optics)
+            }
             LEAF_ONU_AUTH_INFO if object.is_none() && config.huawei_compat => {
                 Ok(config.auth_info.to_vec())
             }
@@ -626,6 +636,22 @@ impl CtcSession {
         self.vlan_last = Some(object.index);
         SET_OK
     }
+}
+
+/// Encode GB/T 37083-2018 B.9 diagnostics in SFF-8472 field order.
+/// The provider supplies raw 16-bit values; do not infer missing sentinels.
+fn encode_optical_transceiver_diagnostics(optics: RawOptics) -> Result<Vec<u8>, u8> {
+    if !optics.tx_gate_enabled {
+        return Err(NO_RESOURCE);
+    }
+
+    let mut value = Vec::with_capacity(10);
+    value.extend_from_slice(&optics.temperature.to_be_bytes());
+    value.extend_from_slice(&optics.voltage.to_be_bytes());
+    value.extend_from_slice(&optics.tx_bias.to_be_bytes());
+    value.extend_from_slice(&optics.tx_power.to_be_bytes());
+    value.extend_from_slice(&optics.rx_power.to_be_bytes());
+    Ok(value)
 }
 
 fn with_org_header(oui: [u8; 3], opcode: u8, data: Vec<u8>) -> Vec<u8> {
@@ -751,6 +777,40 @@ fn vlan_ids(configuration: &VlanConfiguration) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_diagnosis_uses_standard_order_and_big_endian_raw_values() {
+        let optics = RawOptics {
+            temperature: -5248,
+            voltage: 0x8081,
+            tx_bias: 0x1234,
+            tx_power: 0x5678,
+            rx_power: 0x9abc,
+            tx_gate_enabled: true,
+        };
+        assert_eq!(
+            encode_optical_transceiver_diagnostics(optics).unwrap(),
+            vec![0xeb, 0x80, 0x80, 0x81, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc]
+        );
+    }
+
+    #[test]
+    fn optical_diagnosis_preserves_zero_as_a_raw_measurement() {
+        let optics = RawOptics {
+            temperature: 0, voltage: 0, tx_bias: 0, tx_power: 0, rx_power: 0,
+            tx_gate_enabled: true,
+        };
+        assert_eq!(encode_optical_transceiver_diagnostics(optics).unwrap(), vec![0; 10]);
+    }
+
+    #[test]
+    fn optical_diagnosis_is_unavailable_when_tx_gate_is_closed() {
+        let optics = RawOptics {
+            temperature: 0, voltage: 33000, tx_bias: 5000, tx_power: 1200, rx_power: 800,
+            tx_gate_enabled: false,
+        };
+        assert_eq!(encode_optical_transceiver_diagnostics(optics), Err(NO_RESOURCE));
+    }
 
     #[test]
     fn vlan_set_records_object_leaf_result_and_value() {
