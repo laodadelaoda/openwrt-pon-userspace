@@ -1,0 +1,46 @@
+name: CTC optical diagnosis userspace tests
+
+on:
+  push:
+    branches:
+      - fix/upstream-optical-diagnostics-20261219
+    paths:
+      - "airoha-pon-daemons/src/**"
+      - ".github/workflows/ctc-optical-diagnosis.yml"
+  pull_request:
+    paths:
+      - "airoha-pon-daemons/src/**"
+      - ".github/workflows/ctc-optical-diagnosis.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ctc-optical-diagnosis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-userspace:
+    name: Rust tests and release build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: airoha-pon-daemons/src
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: airoha-pon-daemons/src
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked

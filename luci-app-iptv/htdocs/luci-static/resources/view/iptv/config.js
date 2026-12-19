@@ -19,7 +19,7 @@ return view.extend({
 	},
 
 	render: function(devices) {
-		var m, s, o, currentPort, lanPorts;
+		var m, s, o, currentPort, lanPorts, pcp;
 
 		m = new form.Map('iptv', _('IPTV'),
 			_('Bind one LAN port to the operator IPTV VLAN. Applying the configuration removes the selected port from br-lan.'));
@@ -62,6 +62,14 @@ return view.extend({
 		o.datatype = 'range(1,4094)';
 		o.rmempty = false;
 		o.depends('enabled', '1');
+
+		pcp = s.option(form.ListValue, 'service_pcp', _('Service VLAN PCP'),
+			_('Outbound 802.1Q PCP for the Service VLAN only. The default is 5; choose 0–7 to match your operator. The multicast VLAN is not changed.'));
+		pcp.default = '5';
+		pcp.rmempty = false;
+		for (var i = 0; i <= 7; i++)
+			pcp.value(String(i));
+		pcp.depends('enabled', '1');
 
 		o = s.option(form.Value, 'multicast_vlan', _('Multicast VLAN'),
 			_('Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream.'));
