@@ -119,14 +119,14 @@ validate_config() {
 	validate_ifname "$LAN_PORT" || fail "Invalid LAN port name"
 	validate_ifname "$UPLINK" || fail "Invalid uplink device name"
 	[ "$LAN_PORT" != "$UPLINK" ] || fail "The LAN port and uplink must be different devices"
-	validate_vlan "$SERVICE_VLAN" || fail "Service VLAN must be between 1 and 4094"
+	validate_vlan "$SERVICE_VLAN" || fail "Service VLAN is not in the supported VLAN list"
 	validate_pcp "$SERVICE_PCP" || fail "Service VLAN PCP must be between 0 and 7"
 
 	if [ -n "$MULTICAST_VLAN" ]; then
-		validate_vlan "$MULTICAST_VLAN" || fail "Multicast VLAN must be between 1 and 4094"
+		validate_vlan "$MULTICAST_VLAN" || fail "Multicast VLAN is not in the supported VLAN list"
 		[ "$MULTICAST_VLAN" != "$SERVICE_VLAN" ] || fail "Leave the multicast VLAN empty when it matches the service VLAN"
 	fi
-	[ -z "$IGMP_VLAN" ] || validate_vlan "$IGMP_VLAN" || fail "IGMP upstream VLAN must be between 1 and 4094"
+	[ -z "$IGMP_VLAN" ] || validate_vlan "$IGMP_VLAN" || fail "IGMP upstream VLAN is not in the supported VLAN list"
 
 	[ -e "/sys/class/net/$LAN_PORT" ] || fail "LAN port $LAN_PORT was not found"
 	[ -e "/sys/class/net/$UPLINK" ] || fail "Uplink device $UPLINK was not found"
