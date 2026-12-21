@@ -6,12 +6,9 @@
 'require uci';
 'require view';
 
-function validateIfname(sectionId, value) {
-	if (!/^[A-Za-z0-9_.:-]{1,15}$/.test(value || ''))
-		return _('Use a Linux network device name containing at most 15 characters.');
-
-	return true;
-}
+var COMMON_VLANS = [
+	1, 10, 20, 30, 35, 40, 41, 45, 46, 47, 50, 60, 85, 100, 101
+];
 
 return view.extend({
 	load: function() {
@@ -19,7 +16,7 @@ return view.extend({
 	},
 
 	render: function(devices) {
-		var m, s, o, currentPort, lanPorts, pcp;
+		var m, s, o, currentPort, lanPorts, uplinks, pcp, i;
 
 		m = new form.Map('iptv', _('IPTV'),
 			_('Bind one LAN port to the operator IPTV VLAN. Applying the configuration removes the selected port from br-lan.'));
@@ -49,48 +46,62 @@ return view.extend({
 			o.value(currentPort);
 		o.depends('enabled', '1');
 
-		o = s.option(form.Value, 'uplink', _('Uplink device'),
-			_('Network device carrying the operator VLANs, normally pon0.'));
+		uplinks = devices.map(function(device) {
+			return device.getName();
+		}).filter(function(name) {
+			return name && !/^br-|^lan[0-9]+$/.test(name);
+		}).sort();
+
+		o = s.option(form.ListValue, 'uplink', _('Uplink device'),
+			_('Select the existing network device carrying the operator VLANs, normally pon0.'));
 		o.default = 'pon0';
 		o.rmempty = false;
-		o.validate = validateIfname;
+		uplinks.forEach(function(name) {
+			o.value(name);
+		});
 		o.depends('enabled', '1');
 
-		o = s.option(form.Value, 'service_vlan', _('Service VLAN'),
-			_('Carries DHCP, authentication, video on demand and, when no separate multicast VLAN is set, multicast traffic.'));
-		o.placeholder = '45';
-		o.datatype = 'range(1,4094)';
+		o = s.option(form.ListValue, 'service_vlan', _('Service VLAN'),
+			_('Carries DHCP, authentication, catch-up and video on demand.'));
+		o.default = '45';
 		o.rmempty = false;
+		COMMON_VLANS.forEach(function(vid) {
+			o.value(String(vid));
+		});
 		o.depends('enabled', '1');
 
 		pcp = s.option(form.ListValue, 'service_pcp', _('Service VLAN PCP'),
-			_('Outbound 802.1Q PCP for the Service VLAN only. The default is 5; choose 0–7 to match your operator. The multicast VLAN is not changed.'));
+			_('Outbound 802.1Q PCP for the Service VLAN only. Default 5; choose 0–7. The multicast VLAN is not changed.'));
 		pcp.default = '5';
 		pcp.rmempty = false;
-		for (var i = 0; i <= 7; i++)
+		for (i = 0; i <= 7; i++)
 			pcp.value(String(i));
 		pcp.depends('enabled', '1');
 
-		o = s.option(form.Value, 'multicast_vlan', _('Multicast VLAN'),
-			_('Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream.'));
-		o.placeholder = '47';
-		o.datatype = 'range(1,4094)';
-		o.rmempty = true;
+		o = s.option(form.ListValue, 'multicast_vlan', _('Multicast VLAN'),
+			_('Optional. Select a separate VLAN for downstream IPv4 multicast.'));
+		o.value('', _('Disabled (use Service VLAN)'));
+		COMMON_VLANS.forEach(function(vid) {
+			o.value(String(vid));
+		});
+		o.default = '47';
+		o.rmempty = false;
 		o.depends('enabled', '1');
 		o.validate = function(sectionId, value) {
 			var serviceVlan = this.section.formvalue(sectionId, 'service_vlan');
-
 			if (value && value === serviceVlan)
-				return _('Leave the multicast VLAN empty when both services use the same VLAN.');
-
+				return _('Choose Disabled when multicast and service use the same VLAN.');
 			return true;
 		};
 
-		o = s.option(form.Value, 'igmp_vlan', _('IGMP upstream VLAN'),
-			_('Optional. Leave empty to use the multicast VLAN, or the service VLAN when no separate multicast VLAN is configured.'));
-		o.placeholder = '47';
-		o.datatype = 'range(1,4094)';
-		o.rmempty = true;
+		o = s.option(form.ListValue, 'igmp_vlan', _('IGMP upstream VLAN'),
+			_('Select the VLAN for upstream IGMP. Default is the multicast VLAN.'));
+		o.value('', _('Follow multicast VLAN'));
+		COMMON_VLANS.forEach(function(vid) {
+			o.value(String(vid));
+		});
+		o.default = '47';
+		o.rmempty = false;
 		o.depends('enabled', '1');
 
 		return m.render();
