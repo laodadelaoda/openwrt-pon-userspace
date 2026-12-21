@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-iptv\n"
-"PO-Revision-Date: 2026-08-27 12:00+0800\n"
+"PO-Revision-Date: 2026-12-21 21:00+0800\n"
 "Last-Translator: OpenWrt LuCI community\n"
 "Language: zh_Hans\n"
 "Language-Team: Chinese (Simplified)\n"
@@ -14,7 +14,7 @@ msgid "Bind one LAN port to the operator IPTV VLAN. Applying the configuration r
 msgstr "将一个 LAN 口绑定到运营商 IPTV VLAN。应用配置时会把所选端口移出 br-lan。"
 
 msgid "Carries DHCP, authentication, video on demand and, when no separate multicast VLAN is set, multicast traffic."
-msgstr "承载 DHCP、鉴权和点播；未设置独立组播 VLAN 时也承载组播流量。"
+msgstr "承载 DHCP、鉴权、回看和点播；未设置独立组播 VLAN 时也承载组播流量。"
 
 msgid "Enable"
 msgstr "启用"
@@ -37,8 +37,14 @@ msgstr "承载运营商 VLAN 的网络设备，通常为 pon0。"
 msgid "Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream."
 msgstr "可选。使用独立组播 VLAN 时，IPv4 组播向机顶盒下行，并允许 IGMP 上行。"
 
+msgid "Outbound 802.1Q PCP for the Service VLAN only. The default is 5; choose 0–7 to match your operator. The multicast VLAN is not changed."
+msgstr "仅设置业务 VLAN 的 802.1Q 出站 PCP。默认值为 5，可根据运营商要求选择 0–7；不会修改组播 VLAN。"
+
 msgid "Service VLAN"
 msgstr "业务 VLAN"
+
+msgid "Service VLAN PCP"
+msgstr "业务 VLAN PCP"
 
 msgid "The selected port is dedicated to the set-top box."
 msgstr "所选端口将专用于机顶盒。"
