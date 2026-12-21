@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source-level regression checks for configurable IPTV service VLAN PCP."""
+"""Source-level regression checks for IPTV VLAN and service PCP defaults."""
 
 from pathlib import Path
 import re
@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APPLY = ROOT / "luci-app-iptv/root/usr/libexec/iptv-apply"
 LUCI = ROOT / "luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js"
 CONFIG = ROOT / "luci-app-iptv/root/etc/config/iptv"
+TRANSLATION = ROOT / "luci-app-iptv/po/zh_Hans/iptv.po"
 
 
 class IptvPcpPolicyTest(unittest.TestCase):
@@ -17,6 +18,17 @@ class IptvPcpPolicyTest(unittest.TestCase):
         cls.apply = APPLY.read_text(encoding="utf-8")
         cls.luci = LUCI.read_text(encoding="utf-8")
         cls.config = CONFIG.read_text(encoding="utf-8")
+        cls.translation = TRANSLATION.read_text(encoding="utf-8")
+
+    def test_service_vlan_defaults_to_45_for_catchup_and_vod(self):
+        self.assertRegex(self.config, r"option service_vlan '45'")
+        self.assertIn("o.placeholder = '45'", self.luci)
+        self.assertIn("video on demand", self.luci)
+
+    def test_multicast_and_igmp_vlan_default_to_47(self):
+        self.assertRegex(self.config, r"option multicast_vlan '47'")
+        self.assertRegex(self.config, r"option igmp_vlan '47'")
+        self.assertIn("o.placeholder = '47'", self.luci)
 
     def test_pcp_defaults_to_five_for_existing_and_new_configs(self):
         self.assertRegex(self.apply, r'config_get SERVICE_PCP config service_pcp 5')
@@ -49,11 +61,13 @@ class IptvPcpPolicyTest(unittest.TestCase):
         self.assertEqual(len(mapping_lines), 1)
         self.assertIn("network.luci_iptv_service_vlan.", mapping_lines[0])
 
-    def test_luci_explains_scope_and_default(self):
+    def test_luci_explains_scope_default_and_translation(self):
         self.assertIn("Service VLAN PCP", self.luci)
         self.assertRegex(self.luci, r"Outbound 802\.1Q PCP for the Service VLAN only")
         self.assertIn("default is 5", self.luci)
         self.assertIn("multicast VLAN is not changed", self.luci)
+        self.assertIn('msgid "Service VLAN PCP"', self.translation)
+        self.assertIn('msgstr "业务 VLAN PCP"', self.translation)
 
 
 if __name__ == "__main__":
