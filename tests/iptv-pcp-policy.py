@@ -24,9 +24,11 @@ class IptvPcpPolicyTest(unittest.TestCase):
     def test_service_vlan_default_and_allowlist(self):
         self.assertIn("option service_vlan '45'", self.config)
         self.assertIn("o.default = '45'", self.luci)
+        self.assertIn("var COMMON_VLANS = [", self.luci)
+        self.assertIn("COMMON_VLANS.forEach(function(vid)", self.luci)
+        validator = self.apply.split("validate_vlan() {", 1)[1].split("\n}", 1)[0]
         for vid in ALLOWED_VLANS:
-            self.assertIn(f"o.value(String({vid}))", self.luci)
-            self.assertIn(str(vid), self.apply.split("validate_vlan() {", 1)[1].split("\n}", 1)[0])
+            self.assertIn(str(vid), validator)
 
     def test_non_numeric_and_unlisted_vlan_values_are_rejected(self):
         validator = self.apply.split("validate_vlan() {", 1)[1].split("\n}", 1)[0]
