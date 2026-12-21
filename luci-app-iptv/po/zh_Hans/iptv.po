@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-iptv\n"
-"PO-Revision-Date: 2026-12-21 21:00+0800\n"
+"PO-Revision-Date: 2026-12-21 21:30+0800\n"
 "Last-Translator: OpenWrt LuCI community\n"
 "Language: zh_Hans\n"
 "Language-Team: Chinese (Simplified)\n"
@@ -13,32 +13,41 @@ msgstr ""
 msgid "Bind one LAN port to the operator IPTV VLAN. Applying the configuration removes the selected port from br-lan."
 msgstr "将一个 LAN 口绑定到运营商 IPTV VLAN。应用配置时会把所选端口移出 br-lan。"
 
-msgid "Carries DHCP, authentication, video on demand and, when no separate multicast VLAN is set, multicast traffic."
-msgstr "承载 DHCP、鉴权、回看和点播；未设置独立组播 VLAN 时也承载组播流量。"
+msgid "Carries DHCP, authentication, catch-up and video on demand."
+msgstr "承载 DHCP、鉴权、回看和点播业务。"
+
+msgid "Choose Disabled when multicast and service use the same VLAN."
+msgstr "组播和业务共用同一 VLAN 时请选择“禁用”。"
+
+msgid "Disabled (use Service VLAN)"
+msgstr "禁用（使用业务 VLAN）"
 
 msgid "Enable"
 msgstr "启用"
 
-msgid "Grant access to IPTV bridge configuration"
-msgstr "允许访问 IPTV 网桥配置"
+msgid "Follow multicast VLAN"
+msgstr "跟随组播 VLAN"
+
+msgid "IGMP upstream VLAN"
+msgstr "IGMP 上行 VLAN"
 
 msgid "IPTV LAN port"
 msgstr "IPTV LAN 口"
 
-msgid "Leave the multicast VLAN empty when both services use the same VLAN."
-msgstr "两种业务共用同一 VLAN 时，请将组播 VLAN 留空。"
-
 msgid "Multicast VLAN"
 msgstr "组播 VLAN"
 
-msgid "Network device carrying the operator VLANs, normally pon0."
-msgstr "承载运营商 VLAN 的网络设备，通常为 pon0。"
+msgid "Optional. Select a separate VLAN for downstream IPv4 multicast."
+msgstr "可选。选择用于 IPv4 组播下行的独立 VLAN。"
 
-msgid "Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream."
-msgstr "可选。使用独立组播 VLAN 时，IPv4 组播向机顶盒下行，并允许 IGMP 上行。"
+msgid "Outbound 802.1Q PCP for the Service VLAN only. Default 5; choose 0–7. The multicast VLAN is not changed."
+msgstr "仅设置业务 VLAN 的 802.1Q 出站 PCP。默认值为 5，可选 0–7；不会修改组播 VLAN。"
 
-msgid "Outbound 802.1Q PCP for the Service VLAN only. The default is 5; choose 0–7 to match your operator. The multicast VLAN is not changed."
-msgstr "仅设置业务 VLAN 的 802.1Q 出站 PCP。默认值为 5，可根据运营商要求选择 0–7；不会修改组播 VLAN。"
+msgid "Select the existing network device carrying the operator VLANs, normally pon0."
+msgstr "选择承载运营商 VLAN 的现有网络设备，通常为 pon0。"
+
+msgid "Select the VLAN for upstream IGMP. Default is the multicast VLAN."
+msgstr "选择 IGMP 上行使用的 VLAN，默认与组播 VLAN 相同。"
 
 msgid "Service VLAN"
 msgstr "业务 VLAN"
@@ -51,15 +60,3 @@ msgstr "所选端口将专用于机顶盒。"
 
 msgid "Uplink device"
 msgstr "上联设备"
-
-msgid "Use a Linux network device name containing at most 15 characters."
-msgstr "请输入不超过 15 个字符的 Linux 网络设备名称。"
-
-msgid "IGMP upstream VLAN"
-msgstr "IGMP 上行 VLAN"
-
-msgid "Optional. Leave empty to use the multicast VLAN, or the service VLAN when no separate multicast VLAN is configured."
-msgstr "可选。留空时使用组播 VLAN；未设置独立组播 VLAN 时使用业务 VLAN。"
-
-msgid "Same as multicast traffic"
-msgstr "与组播流量相同"
