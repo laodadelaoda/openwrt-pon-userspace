@@ -26,12 +26,12 @@ class IptvPcpPolicyTest(unittest.TestCase):
         self.assertIn("o.default = '45'", self.luci)
         self.assertIn("var COMMON_VLANS = [", self.luci)
         self.assertIn("COMMON_VLANS.forEach(function(vid)", self.luci)
-        luci_match = re.search(r"var COMMON_VLANS = \\[([\\s\\S]*?)\\];", self.luci)
+        luci_match = re.search(r"var COMMON_VLANS = \[([\s\S]*?)\];", self.luci)
         self.assertIsNotNone(luci_match)
-        luci_vlans = [int(value) for value in re.findall(r"\\d+", luci_match.group(1))]
+        luci_vlans = [int(value) for value in re.findall(r"\d+", luci_match.group(1))]
 
         validator_match = re.search(
-            r'validate_vlan\\(\\) \\{[\\s\\S]*?case "\\$vid" in\\s*(.*?)\\) return 0',
+            r'validate_vlan\(\) \{[\s\S]*?case "\$vid" in\s*(.*?)\) return 0',
             self.apply,
         )
         self.assertIsNotNone(validator_match)
