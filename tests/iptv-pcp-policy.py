@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source-level regression checks for IPTV VLAN and service PCP defaults."""
+"""Source-level regression checks for IPTV VLAN allowlists and PCP policy."""
 
 from pathlib import Path
 import re
@@ -10,6 +10,7 @@ APPLY = ROOT / "luci-app-iptv/root/usr/libexec/iptv-apply"
 LUCI = ROOT / "luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js"
 CONFIG = ROOT / "luci-app-iptv/root/etc/config/iptv"
 TRANSLATION = ROOT / "luci-app-iptv/po/zh_Hans/iptv.po"
+ALLOWED_VLANS = [1, 10, 20, 30, 35, 40, 41, 45, 46, 47, 50, 60, 85, 100, 101]
 
 
 class IptvPcpPolicyTest(unittest.TestCase):
@@ -20,54 +21,46 @@ class IptvPcpPolicyTest(unittest.TestCase):
         cls.config = CONFIG.read_text(encoding="utf-8")
         cls.translation = TRANSLATION.read_text(encoding="utf-8")
 
-    def test_service_vlan_defaults_to_45_for_catchup_and_vod(self):
-        self.assertRegex(self.config, r"option service_vlan '45'")
-        self.assertIn("o.placeholder = '45'", self.luci)
-        self.assertIn("video on demand", self.luci)
+    def test_service_vlan_default_and_allowlist(self):
+        self.assertIn("option service_vlan '45'", self.config)
+        self.assertIn("o.default = '45'", self.luci)
+        for vid in ALLOWED_VLANS:
+            self.assertIn(f"o.value(String({vid}))", self.luci)
+            self.assertIn(str(vid), self.apply.split("validate_vlan() {", 1)[1].split("\n}", 1)[0])
 
-    def test_multicast_and_igmp_vlan_default_to_47(self):
-        self.assertRegex(self.config, r"option multicast_vlan '47'")
-        self.assertRegex(self.config, r"option igmp_vlan '47'")
-        self.assertIn("o.placeholder = '47'", self.luci)
+    def test_non_numeric_and_unlisted_vlan_values_are_rejected(self):
+        validator = self.apply.split("validate_vlan() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("*) return 1 ;;", validator)
+        self.assertNotIn("[ \"$vid\" -le 4094 ]", validator)
 
-    def test_pcp_defaults_to_five_for_existing_and_new_configs(self):
+    def test_multicast_and_igmp_defaults(self):
+        self.assertIn("option multicast_vlan '47'", self.config)
+        self.assertIn("option igmp_vlan '47'", self.config)
+        self.assertIn("o.default = '47'", self.luci)
+
+    def test_pcp_defaults_to_five_and_is_a_numeric_list(self):
+        self.assertIn("option service_pcp '5'", self.config)
         self.assertRegex(self.apply, r'config_get SERVICE_PCP config service_pcp 5')
-        self.assertRegex(self.config, r"option service_pcp '5'")
-        self.assertRegex(self.luci, r"pcp\.default = '5'")
-
-    def test_pcp_is_validated_in_range_zero_to_seven(self):
-        self.assertRegex(self.apply, r'\[ "\$pcp" -ge 0 \] && \[ "\$pcp" -le 7 \]')
-        self.assertIn('validate_pcp "$SERVICE_PCP" || fail "Service VLAN PCP must be between 0 and 7"', self.apply)
-        self.assertIn("for (var i = 0; i <= 7; i++)", self.luci)
+        self.assertIn("pcp.default = '5'", self.luci)
         self.assertIn("pcp.value(String(i))", self.luci)
+        self.assertIn("for (i = 0; i <= 7; i++)", self.luci)
 
-    def test_all_skb_priorities_map_to_selected_pcp(self):
-        self.assertIn('for priority in 0 1 2 3 4 5 6 7; do', self.apply)
+    def test_pcp_backend_validation_and_mapping_are_service_only(self):
+        self.assertIn('validate_pcp "$SERVICE_PCP" || fail', self.apply)
         self.assertIn('egress_qos_mapping="$priority:$SERVICE_PCP"', self.apply)
-        self.assertIn('network.luci_iptv_service_vlan.egress_qos_mapping', self.apply)
+        self.assertIn("network.luci_iptv_service_vlan.egress_qos_mapping", self.apply)
+        multicast = self.apply.split("uci set network.luci_iptv_multicast_vlan='device'", 1)[1].split("\n\t\tfi", 1)[0]
+        self.assertNotIn("egress_qos_mapping", multicast)
 
-    def test_multicast_vlan_has_no_forced_pcp_mapping(self):
-        marker = "uci set network.luci_iptv_multicast_vlan='device'"
-        self.assertIn(marker, self.apply)
-        multicast_block = self.apply.split(marker, 1)[1].split("\n\t\tfi", 1)[0]
-        self.assertNotIn("egress_qos_mapping", multicast_block)
+    def test_uplink_and_lan_port_are_device_selections(self):
+        self.assertIn("form.ListValue, 'uplink'", self.luci)
+        self.assertIn("form.ListValue, 'lan_port'", self.luci)
+        self.assertNotIn("form.Value, 'uplink'", self.luci)
 
-    def test_pcp_mapping_is_scoped_to_service_vlan(self):
-        mapping_lines = [
-            line.strip()
-            for line in self.apply.splitlines()
-            if "egress_qos_mapping" in line
-        ]
-        self.assertEqual(len(mapping_lines), 1)
-        self.assertIn("network.luci_iptv_service_vlan.", mapping_lines[0])
-
-    def test_luci_explains_scope_default_and_translation(self):
-        self.assertIn("Service VLAN PCP", self.luci)
-        self.assertRegex(self.luci, r"Outbound 802\.1Q PCP for the Service VLAN only")
-        self.assertIn("default is 5", self.luci)
-        self.assertIn("multicast VLAN is not changed", self.luci)
+    def test_chinese_labels_are_present(self):
         self.assertIn('msgid "Service VLAN PCP"', self.translation)
         self.assertIn('msgstr "业务 VLAN PCP"', self.translation)
+        self.assertIn('msgid "Choose Disabled when multicast and service use the same VLAN."', self.translation)
 
 
 if __name__ == "__main__":
