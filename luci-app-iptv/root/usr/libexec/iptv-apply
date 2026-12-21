@@ -29,10 +29,9 @@ validate_vlan() {
 	local vid="$1"
 
 	case "$vid" in
-		''|*[!0-9]*) return 1 ;;
+		1|10|20|30|35|40|41|45|46|47|50|60|85|100|101) return 0 ;;
+		*) return 1 ;;
 	esac
-
-	[ "$vid" -ge 1 ] && [ "$vid" -le 4094 ]
 }
 
 validate_pcp() {
