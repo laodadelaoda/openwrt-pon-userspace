@@ -2,7 +2,9 @@ config iptv 'config'
 	option enabled '0'
 	option lan_port ''
 	option uplink 'pon0'
-	option service_vlan ''
+	# Service VLAN for DHCP, authentication, catch-up and video on demand.
+	option service_vlan '45'
 	option service_pcp '5'
-	option multicast_vlan ''
-	option igmp_vlan ''
+	# Separate downstream multicast VLAN; IGMP upstream uses the same VLAN.
+	option multicast_vlan '47'
+	option igmp_vlan '47'
