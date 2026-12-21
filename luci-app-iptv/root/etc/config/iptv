@@ -2,9 +2,8 @@ config iptv 'config'
 	option enabled '0'
 	option lan_port ''
 	option uplink 'pon0'
-	# Service VLAN for DHCP, authentication, catch-up and video on demand.
+	# Only listed operator VLAN IDs are accepted by LuCI and the apply script.
 	option service_vlan '45'
 	option service_pcp '5'
-	# Separate downstream multicast VLAN; IGMP upstream uses the same VLAN.
 	option multicast_vlan '47'
 	option igmp_vlan '47'
