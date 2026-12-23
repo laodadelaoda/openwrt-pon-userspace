@@ -73,3 +73,19 @@ Run one line in the foreground / 前台运行指定线路：
 ```sh
 airoha-pond --line line0
 ```
+
+
+## CTC optical transceiver diagnosis
+
+For EPON OAM, CTC extended attribute C7/0005 is returned from the existing xPON
+Generic Netlink frontend telemetry: temperature, voltage, TX bias, TX power,
+and RX power. The five raw 16-bit values are encoded in GB/T 37083-2018 B.9
+order. A failed provider read or a closed host-controlled TX gate is reported
+as unavailable. Zero and other raw values are preserved; userspace does not
+invent invalid-value sentinels.
+
+The current Netlink ABI does not expose the SFF-8472 A0/A2 EEPROM pages,
+A2 Data_Not_Ready, or a DDMI refresh timestamp. Therefore this userspace
+implementation does not claim module vendor/model/serial/wavelength
+identification or prove sample freshness. Those fields require a real kernel
+provider interface before userspace can decode them.

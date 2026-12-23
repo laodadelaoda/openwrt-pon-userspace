@@ -48,7 +48,7 @@ struct SockAddr {
 
 extern "C" {
     fn socket(domain: c_int, socket_type: c_int, protocol: c_int) -> c_int;
-    fn bind(fd: c_int, address: *const SockAddr, length: SockLen) -> c_int;
+    fn bind(fd: c_int, address: *const c_void, length: SockLen) -> c_int;
     fn recvfrom(
         fd: c_int,
         buffer: *mut c_void,
@@ -62,7 +62,7 @@ extern "C" {
         buffer: *const c_void,
         length: usize,
         flags: c_int,
-        address: *const SockAddr,
+        address: *const c_void,
         address_length: SockLen,
     ) -> isize;
     fn setsockopt(
@@ -115,7 +115,7 @@ impl PacketSocket {
         let result = unsafe {
             bind(
                 fd,
-                &address as *const SockAddrLl as *const SockAddr,
+                &address as *const SockAddrLl as *const c_void,
                 size_of::<SockAddrLl>() as SockLen,
             )
         };
@@ -193,7 +193,7 @@ impl PacketSocket {
                 frame.as_ptr() as *const c_void,
                 frame.len(),
                 0,
-                &self.address as *const SockAddrLl as *const SockAddr,
+                &self.address as *const SockAddrLl as *const c_void,
                 size_of::<SockAddrLl>() as SockLen,
             )
         };
