@@ -9,7 +9,6 @@ PKG_URL:=https://github.com/pbs05/openwrt-pon-userspace/tree/main/airoha-pon-dae
 
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
-PKG_BUILD_DEPENDS:=rust/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
