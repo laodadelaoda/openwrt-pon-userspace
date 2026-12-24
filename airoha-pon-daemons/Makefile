@@ -9,20 +9,18 @@ PKG_URL:=https://github.com/pbs05/openwrt-pon-userspace/tree/main/airoha-pon-dae
 
 PKG_LICENSE:=GPL-2.0-only
 PKG_LICENSE_FILES:=LICENSE
-# This feed is a source-tree override without a Cargo vendor tarball.
-# Keep Cargo.lock authoritative while allowing Cargo to fetch its locked crates.
-PKG_SKIP_DOWNLOAD:=1
+PKG_BUILD_DEPENDS:=rust/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include $(INCLUDE_DIR)/rust-package.mk
+include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
 
 define Package/airoha-pond
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=PON
   TITLE:=Airoha OMCI and OAM agent
-  DEPENDS:=$(RUST_PKG_DEPENDS) +kmod-airoha-xpon +ip-full
+  DEPENDS:=$(RUST_ARCH_DEPENDS) +kmod-airoha-xpon +ip-full
 endef
 
 define Package/airoha-pond/description
