@@ -18,7 +18,7 @@ define Package/airoha-ponctl
   CATEGORY:=Network
   SUBMENU:=PON
   TITLE:=Airoha PON control utility
-  DEPENDS:=$(RUST_ARCH_DEPENDS) +kmod-airoha-xpon
+  DEPENDS:=$(RUST_PKG_DEPENDS) +kmod-airoha-xpon
 endef
 
 define Package/airoha-ponctl/description
