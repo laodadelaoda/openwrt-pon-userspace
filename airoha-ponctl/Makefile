@@ -8,11 +8,11 @@ PKG_RELEASE:=1
 PKG_URL:=https://github.com/pbs05/openwrt-pon-userspace/tree/main/airoha-ponctl
 
 PKG_LICENSE:=GPL-2.0-only
-PKG_BUILD_DEPENDS:=rust/host
+PKG_SKIP_DOWNLOAD:=1
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
 
 define Package/airoha-ponctl
   SECTION:=net

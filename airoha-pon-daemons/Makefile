@@ -8,12 +8,12 @@ PKG_RELEASE:=5
 PKG_URL:=https://github.com/pbs05/openwrt-pon-userspace/tree/main/airoha-pon-daemons
 
 PKG_LICENSE:=GPL-2.0-only
+PKG_SKIP_DOWNLOAD:=1
 PKG_LICENSE_FILES:=LICENSE
-PKG_BUILD_DEPENDS:=rust/host
 PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk
+include $(INCLUDE_DIR)/rust-package.mk
 
 define Package/airoha-pond
   SECTION:=net
