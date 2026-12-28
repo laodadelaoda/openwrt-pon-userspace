@@ -20,7 +20,7 @@ define Package/airoha-pond
   CATEGORY:=Network
   SUBMENU:=PON
   TITLE:=Airoha OMCI and OAM agent
-  DEPENDS:=$(RUST_ARCH_DEPENDS) +kmod-airoha-xpon +ip-full
+  DEPENDS:=$(RUST_PKG_DEPENDS) +kmod-airoha-xpon +ip-full
 endef
 
 define Package/airoha-pond/description
