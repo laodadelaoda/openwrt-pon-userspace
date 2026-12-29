@@ -180,6 +180,13 @@ EOF
 		fi
 		if [ "$IGMP_PORT" != 'ct-iptv-svc' ]; then
 			cat >>"$tmp" <<EOF
+		# Forward OLT IGMP Queries to the STB when IGMP uses its own VLAN.
+		if [ "$IGMP_PORT" = 'ct-iptv-igmp' ]; then
+			cat >>"$tmp" <<EOF
+		iifname "$IGMP_PORT" oifname "$LAN_PORT" \
+			ether type ip ip protocol igmp counter accept comment "allow-olt-igmp-query"
+EOF
+		fi
 		# IGMP Join/Leave follows the OLT-selected upstream VLAN and its GEM.
 		iifname "$LAN_PORT" oifname "$IGMP_PORT" \
 			ether type ip ip protocol igmp counter accept comment "allow-stb-igmp"
@@ -277,7 +284,8 @@ write_network_config() {
 		uci set network.luci_iptv_bridge.name='br-iptv'
 		uci set network.luci_iptv_bridge.stp='0'
 		# The service filter controls multicast forwarding for this bridge.
-		uci set network.luci_iptv_bridge.igmp_snooping='0'
+		# Learn IGMP memberships so multicast is forwarded only to subscribed STB ports.
+		uci set network.luci_iptv_bridge.igmp_snooping='1'
 		uci add_list network.luci_iptv_bridge.ports="$LAN_PORT"
 		uci add_list network.luci_iptv_bridge.ports='ct-iptv-svc'
 		[ -n "$MULTICAST_VLAN" ] && uci add_list network.luci_iptv_bridge.ports='ct-iptv-mc'
