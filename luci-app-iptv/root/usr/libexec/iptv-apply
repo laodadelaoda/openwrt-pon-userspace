@@ -178,15 +178,15 @@ EOF
 			counter drop comment "block-multicast-to-service"
 EOF
 		fi
-		if [ "$IGMP_PORT" != 'ct-iptv-svc' ]; then
-			cat >>"$tmp" <<EOF
-		# Forward OLT IGMP Queries to the STB when IGMP uses its own VLAN.
 		if [ "$IGMP_PORT" = 'ct-iptv-igmp' ]; then
 			cat >>"$tmp" <<EOF
+		# Forward OLT IGMP Queries to the STB when IGMP uses its own VLAN.
 		iifname "$IGMP_PORT" oifname "$LAN_PORT" \
 			ether type ip ip protocol igmp counter accept comment "allow-olt-igmp-query"
 EOF
 		fi
+		if [ "$IGMP_PORT" != 'ct-iptv-svc' ]; then
+			cat >>"$tmp" <<EOF
 		# IGMP Join/Leave follows the OLT-selected upstream VLAN and its GEM.
 		iifname "$LAN_PORT" oifname "$IGMP_PORT" \
 			ether type ip ip protocol igmp counter accept comment "allow-stb-igmp"
