@@ -11,6 +11,13 @@ pub fn parent_interface_mac(interface: &str) -> io::Result<[u8; 6]> {
     parse_mac(&read_trimmed(path.join("address"))?)
 }
 
+pub fn parent_interface_ifindex(interface: &str) -> io::Result<u32> {
+    let path = parent_interface_path(interface)?.join("ifindex");
+    read_trimmed(path)?.parse::<u32>().map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, "invalid parent PON ifindex")
+    })
+}
+
 pub fn parent_xpon_attribute(interface: &str, attribute: &str) -> io::Result<Option<PathBuf>> {
     let path = parent_interface_path(interface)?
         .join("xpon")

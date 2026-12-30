@@ -7,12 +7,13 @@ mod control;
 mod ctc;
 mod frame;
 mod ieee;
+mod optics;
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::runtime::{parent_interface_mac, parent_xpon_attribute};
+use crate::runtime::{parent_interface_ifindex, parent_interface_mac, parent_xpon_attribute};
 use crate::transport::{line_is_down, PacketSocket, PACKET_OUTGOING};
 
 use self::control::{start_server, StatusHub};
@@ -33,6 +34,8 @@ pub fn run_agent(
     control_socket: &Path,
 ) -> io::Result<()> {
     let source_mac = parent_interface_mac(interface)?;
+    // Optics are optional: failure to resolve the PON parent must not stop OAM.
+    let optics_ifindex = parent_interface_ifindex(interface).ok();
     config.active_serial_number = active_serial_number(interface)?;
     let socket = PacketSocket::open(interface)?;
     let service_ready = parent_xpon_attribute(interface, "service_ready")?;
@@ -99,7 +102,7 @@ pub fn run_agent(
                 None
             }
             CODE_ORGANIZATION_SPECIFIC if config.ctc_enabled() => {
-                match ctc.handle_organization_pdu(pdu.payload, &config, source_mac) {
+                match ctc.handle_organization_pdu(pdu.payload, &config, source_mac, optics_ifindex) {
                     Ok(outcome) => {
                         for event in outcome.events {
                             status.record_event("ctc", event);

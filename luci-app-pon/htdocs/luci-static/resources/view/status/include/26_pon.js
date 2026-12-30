@@ -6,6 +6,10 @@
 'require uci';
 
 
+function isEponMode(mode) {
+	return (mode || '').indexOf('epon-') === 0;
+}
+
 function modeLabel(mode) {
 	switch (mode) {
 	case 'gpon': return _('GPON');
@@ -38,6 +42,34 @@ function displayLifecycle(value) {
 	case 'error': return _('Error');
 	default: return value || _('Unknown');
 	}
+}
+
+function displayMpcpState(value) {
+	switch (value) {
+	case 'wait': return _('Waiting for discovery');
+	case 'registering': return _('Waiting for Discovery Gate');
+	case 'register-request': return _('Register Request sent');
+	case 'register-pending': return _('Register received; ACK pending');
+	case 'registered': return _('Registered');
+	case 'denied': return _('Registration denied');
+	default: return value || _('Unknown');
+	}
+}
+
+function displayRegistration(item) {
+	var registration = item.registration || {};
+	var line = item.line || {};
+	var mode = line.active_mode === 'none' ? '' : line.active_mode;
+	mode = mode || line.configured_mode || item.section.mode || '';
+
+	if (!isEponMode(mode))
+		return { label: _('ONU state'), value: displayOnuState(registration.onu_state) };
+
+	var state = displayMpcpState(registration.mpcp_state);
+	if (registration.llid_valid === true && registration.llid != null)
+		state += ' (LLID %s)'.format(registration.llid);
+
+	return { label: _('Registration state'), value: state };
 }
 
 function displayOnuState(value) {
@@ -120,7 +152,8 @@ return baseclass.extend({
 
 			addRow(_('Line mode'), lineModeLabel(item));
 			addRow(_('Line state'), displayLifecycle(item.line.lifecycle));
-			addRow(_('ONU state'), displayOnuState(item.registration.onu_state));
+			var registration = displayRegistration(item);
+			addRow(registration.label, registration.value);
 			addRow(_('Receive optical power'), displayMetric(frontend, 'rx_power_dbm', 'dBm'));
 			addRow(_('Transmit optical power'), displayMetric(frontend, 'tx_power_dbm', 'dBm'));
 			addRow(_('Optical frontend temperature'), displayMetric(frontend, 'temperature_celsius', '°C'));
